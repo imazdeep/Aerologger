@@ -1,0 +1,57 @@
+{
+  "$schema": "https://schemas.elgato.com/streamdeck/plugins/manifest.json",
+  "UUID": "com.aerologger.logger",
+  "Name": "Aerologger",
+  "Version": "1.0.0.0",
+  "Author": "Aerologger",
+  "Description": "Start and stop the MSFS telemetry logger and see its live status.",
+  "Category": "Aerologger",
+  "CategoryIcon": "images/category",
+  "Icon": "images/plugin",
+  "CodePath": "bin/plugin.js",
+  "SDKVersion": 2,
+  "Software": {
+    "MinimumVersion": "7.0"
+  },
+  "Nodejs": {
+    "Version": "24"
+  },
+  "OS": [
+    {
+      "Platform": "windows",
+      "MinimumVersion": "10"
+    }
+  ],
+  "Actions": [
+    {
+      "UUID": "com.aerologger.logger.toggle",
+      "Name": "Start / Stop Logger",
+      "Tooltip": "Press to start the telemetry logger. Press twice to stop and save the flight log.",
+      "Icon": "images/action-toggle",
+      "DisableAutomaticStates": true,
+      "SupportedInMultiActions": false,
+      "Controllers": ["Keypad"],
+      "States": [
+        {
+          "Image": "images/key-toggle",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "UUID": "com.aerologger.logger.status",
+      "Name": "Logger Status",
+      "Tooltip": "Shows the logger state, flight phase, sample rate and recording time. Press to open the log folder.",
+      "Icon": "images/action-status",
+      "DisableAutomaticStates": true,
+      "SupportedInMultiActions": false,
+      "Controllers": ["Keypad"],
+      "States": [
+        {
+          "Image": "images/key-status",
+          "ShowTitle": false
+        }
+      ]
+    }
+  ]
+}

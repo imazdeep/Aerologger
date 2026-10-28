@@ -1,0 +1,123 @@
+# MSFS 2020 Telemetry Logger
+
+Records live telemetry from Microsoft Flight Simulator 2020 to CSV through SimConnect.
+The sampling rate changes with the phase of flight.
+
+## One-time setup
+1. Install **64-bit** Python 3.8 or newer (tick "Add Python to PATH").
+2. `pip install -r requirements.txt` (this installs the `SimConnect` package for its bundled `SimConnect.dll`).
+3. In `msfs_telemetry_logger.py`, check `LOG_DIRECTORY` (where flights are saved, currently
+   `Documents\Aerologger`) and `SIMBRIEF_USER_ID` (your SimBrief pilot ID).
+
+## Use
+- **Start:** the Stream Deck key (see `StreamDeckPlugin/`) or `Start_Logger.cmd`, **with MSFS running**.
+  If MSFS isn't running the logger quits straight away (nothing recorded or processed) and the
+  Stream Deck shows **NO MSFS**. If MSFS is still in the main menu it waits for a flight to start
+  (Stream Deck: **WAITING for a flight**) and records only while a flight is running.
+- **Stop:** the Stream Deck key (press twice), `Stop_Logger.cmd`, or Ctrl+C in the logger window.
+
+When a flight is running the logger:
+1. fetches your latest **SimBrief** plan in the background for the flight number (e.g. `BAW9738`) -
+   the first rows wait in memory meanwhile, so nothing is lost;
+2. checks the aircraft is within `PLAN_MAX_DISTANCE_NM` (10 nm) of the plan's departure airport -
+   if it isn't (an old plan), or SimBrief can't be reached, the flight is recorded as **`NAV0000`**
+   and no plan is downloaded (the reason is in the snapshot);
+3. creates the flight's folders and starts recording;
+4. downloads the full SimBrief XML flight plan into `analysis` in the background.
+
+Every row carries the flight number (`flight_id`), so stopping is an instant rename, then the
+**telemetry processor and event parser run automatically** (`PROCESS_AFTER_STOP`). If the window was
+closed or the PC crashed, the next start finishes and processes the leftover recording. If MSFS
+closes or crashes during a flight, the flight is saved and processed straight away.
+
+Numbers are written at sensible precision (e.g. latitude/longitude 7 decimals ≈ 1 cm, angles 3,
+speeds 2, on/off as 0/1), which halves the log size with no loss for any analysis.
+
+A switch or lever change (gear, flaps, autopilot, brakes, engines, lights, on-ground...) triggers an
+extra sample straight away, so those moments are recorded to the frame, not at the next scheduled row.
+
+## Session log
+`Documents\Aerologger\logger_sessions.log` - one line per milestone of every logger session:
+```
+2026-10-28 17:20:03Z  STARTED    logger started
+2026-10-28 17:21:10Z  RECORDING  BAW9738 EIDW -> EGAC -> 28-10-2026\BAW9738_281020261721z
+2026-10-28 18:30:00Z  ENDED      BAW9738: stopped by user - 14,096 rows, 69 min recorded
+2026-10-28 18:30:12Z  PROCESSED  BAW9738: telemetry processed (14096 rows); events parsed (62 events, complete)
+2026-10-28 18:30:12Z  STOPPED    logger stopped
+2026-10-29 09:02:41Z  QUIT       MSFS is not running - nothing recorded, nothing processed
+```
+`telemetry_logger.log` (same folder) keeps the full technical detail.
+
+## Where flights are saved
+```
+Documents\Aerologger\
+  telemetry_logger.log                  logger details (read by the Stream Deck status key)
+  28-10-2026\                           one folder per day (UTC)
+    BAW9738_281020261720z\              flight number + DDMMYYYYHHMM (UTC, recording start)
+      logs\       BAW9738_281020261720z_flightlog.csv     raw telemetry
+                  BAW9738_281020261720z_snapshot.json     static data, SimBrief plan, session
+      processed\  BAW9738_281020261720z_telemetry.csv     cleaned telemetry
+                  BAW9738_281020261720z_events.csv        flight events
+                  BAW9738_281020261720z_events_report.json
+      analysis\   BAW9738_281020261720z_flightplan.xml    full SimBrief plan
+```
+Two flights started in the same minute get `-2`, `-3`… on the folder name. Flights recorded before
+this layout stay in the project folder (`flight_log_*.csv`); both processors still handle them.
+
+## Sampling modes
+| Mode | Rate |
+|---|---|
+| Stationary preparation | 2 Hz |
+| Ground movement | 5 Hz |
+| Possible takeoff | 10 Hz |
+| Initial climb / low-altitude flight *(added)* | 10 Hz |
+| Climb | 2 Hz |
+| Cruise / sustained level flight | 1 Hz |
+| Descent | 2 Hz |
+| Lower descent | 5 Hz |
+| Approach candidate | 10 Hz |
+| Near-ground flight / landing | 20 Hz |
+| Landing rollout *(added label)* | 20 Hz |
+| Slow arrival taxi | 2 Hz |
+| Go-around | 20 Hz |
+| Go-around / holding *(added)* | 5 Hz |
+| Airborne (unclassified) *(added fallback)* | 2 Hz |
+| Paused *(added)* | 0.2 Hz |
+| Slew *(added)* | 1 Hz |
+
+Phases follow the order of a real flight: once the descent has begun there's no climb or cruise
+until the next takeoff; an established approach lasts until the landing or a go-around; a go-around
+(TOGA thrust, climbing away, gear raised, or APPR switched off) lasts until a new approach is
+established. Heights are above the runway - the departure runway's elevation is measured on the
+takeoff roll, the destination's comes from the SimBrief plan (radio altitude only without a plan) -
+and configuration, speed and thrust are used too: level flight only counts as cruise when clean,
+initial climb lasts while low or still in takeoff configuration, and slowing below 230 kt with
+flaps out near the destination is an approach.
+
+Each row also records `flight_phase` and `sampling_rate_hz`. The logger asks the sim for one
+sample each time a row is due, rather than streaming every sim frame, to keep CPU use low.
+
+## Flight snapshot
+Values that don't change during a flight (aircraft title, registration, loaded files, sim version,
+starting fuel and weight, parking brake, APU, lights, position, weather) are not repeated on every
+row. They are captured once when the flight starts and saved next to the log as
+`<flight>_snapshot.json`, together with a one-paragraph summary and a `simbrief` block (flight
+number, route, departure/destination, the plan's XML and PDF links, whether the plan matched the
+aircraft's position, and the flight-plan download result). If a new flight or
+aircraft is loaded while recording, a fresh snapshot is taken and the earlier one is kept under
+`previous_snapshots`.
+
+The snapshot file also holds the session record (`flight_uuid`, start/end time, how the recording
+ended, and any connection losses). If the sim crashes, the logger keeps the recording open for up to
+`RECONNECT_GRACE_MINUTES` and continues in the same file when the sim comes back.
+
+## Flight events
+The event parser writes `<flight>_events.csv` — one row per event (liftoff, top of climb, touchdown,
+engine starts, flaps…) in the Supabase-ready format of `Events/docs/eventscsv_schema.md` — plus
+`<flight>_events_report.json` listing data sources, incomplete and unsupported events, into the
+flight's `processed` folder. Detection rules are in `Events/docs/event_rules.md`. To re-run by hand:
+`python Events/parse_events.py <flightlog.csv>` and `python process_telemetry.py <flightlog.csv>`
+(no argument = every flight). `Events/events_viewer.html` shows an events CSV visually.
+
+The logger window only shows the key moments (connected, `Logging....!`, saved). Full details,
+including every phase change, are in `telemetry_logger.log`.

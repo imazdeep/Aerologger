@@ -1,0 +1,1036 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flight Events Viewer</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<style>
+:root {
+  color-scheme: light;
+  --page: #f9f9f7;
+  --surface: #fcfcfb;
+  --surface-2: #f3f2ee;
+  --ink: #0b0b0b;
+  --ink-2: #52514e;
+  --muted: #898781;
+  --grid: #e1e0d9;
+  --axis: #c3c2b7;
+  --border: rgba(11,11,11,0.10);
+  --band-a: rgba(11,11,11,0.025);
+  --band-b: rgba(11,11,11,0.055);
+  --band-ga: rgba(250,178,25,0.16);
+  --line: #52514e;
+  --cat-1: #2a78d6; --cat-2: #eb6834; --cat-3: #1baf7a; --cat-4: #eda100;
+  --good: #0ca30c; --good-ink: #006300; --warning: #fab219; --serious: #ec835a; --critical: #d03b3b;
+  --accent: #2a78d6;
+  --shadow: 0 1px 2px rgba(0,0,0,.04), 0 4px 16px rgba(0,0,0,.05);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --page: #0d0d0d; --surface: #1a1a19; --surface-2: #232321;
+    --ink: #f0efec; --ink-2: #c3c2b7; --muted: #898781;
+    --grid: #2c2c2a; --axis: #383835; --border: rgba(255,255,255,0.10);
+    --band-a: rgba(255,255,255,0.02); --band-b: rgba(255,255,255,0.05); --band-ga: rgba(250,178,25,0.14);
+    --line: #c3c2b7;
+    --cat-1: #3987e5; --cat-2: #d95926; --cat-3: #199e70; --cat-4: #c98500;
+    --good-ink: #0ca30c; --accent: #3987e5;
+    --shadow: 0 1px 2px rgba(0,0,0,.3), 0 4px 16px rgba(0,0,0,.25);
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --page: #0d0d0d; --surface: #1a1a19; --surface-2: #232321;
+  --ink: #f0efec; --ink-2: #c3c2b7; --muted: #898781;
+  --grid: #2c2c2a; --axis: #383835; --border: rgba(255,255,255,0.10);
+  --band-a: rgba(255,255,255,0.02); --band-b: rgba(255,255,255,0.05); --band-ga: rgba(250,178,25,0.14);
+  --line: #c3c2b7;
+  --cat-1: #3987e5; --cat-2: #d95926; --cat-3: #199e70; --cat-4: #c98500;
+  --good-ink: #0ca30c; --accent: #3987e5;
+  --shadow: 0 1px 2px rgba(0,0,0,.3), 0 4px 16px rgba(0,0,0,.25);
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  background: var(--page); color: var(--ink);
+  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+button, input, select { font: inherit; color: inherit; }
+.wrap { max-width: 1360px; margin: 0 auto; padding: 20px 24px 48px; }
+@media (max-width: 640px) { .wrap { padding: 12px 16px 40px; } }
+
+/* top bar */
+.topbar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 18px; }
+.brand { display: flex; align-items: center; gap: 10px; margin-right: auto; }
+.brand svg { color: var(--accent); }
+.brand h1 { font-size: 17px; margin: 0; font-weight: 650; letter-spacing: -0.01em; }
+.brand .file { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.btn {
+  display: inline-flex; align-items: center; gap: 8px; height: 36px; padding: 0 14px;
+  border-radius: 8px; border: 1px solid var(--border); background: var(--surface);
+  cursor: pointer; font-weight: 550; white-space: nowrap;
+}
+.btn:hover { background: var(--surface-2); }
+.btn.primary { background: var(--accent); color: #fff; border-color: transparent; }
+.btn.primary:hover { filter: brightness(1.07); }
+.btn.icon { width: 36px; padding: 0; justify-content: center; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* empty state */
+.drop {
+  border: 1.5px dashed var(--axis); border-radius: 16px; background: var(--surface);
+  padding: 64px 24px; text-align: center; transition: border-color .15s, background .15s;
+}
+.drop.over, body.dragging .drop { border-color: var(--accent); background: var(--surface-2); }
+.drop h2 { margin: 14px 0 6px; font-size: 20px; font-weight: 650; }
+.drop p { margin: 0 auto 20px; color: var(--ink-2); max-width: 520px; }
+.drop .hint { margin-top: 18px; color: var(--muted); font-size: 12.5px; }
+.error {
+  margin: 0 0 16px; padding: 12px 14px; border-radius: 10px; border: 1px solid var(--border);
+  background: var(--surface); display: flex; gap: 10px; align-items: flex-start;
+}
+.error .ico { color: var(--critical); font-weight: 700; }
+
+/* cards */
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow); }
+.card-h { display: flex; align-items: center; gap: 10px; padding: 14px 16px 0; flex-wrap: wrap; }
+.card-h h3 { margin: 0; font-size: 14px; font-weight: 650; }
+.card-h .sub { color: var(--muted); font-size: 12.5px; }
+.card-b { padding: 12px 16px 16px; }
+.section { margin-top: 16px; }
+
+/* flight header */
+.flight { padding: 16px 18px; display: flex; gap: 18px; flex-wrap: wrap; align-items: center; }
+.flight .title { font-size: 18px; font-weight: 650; letter-spacing: -0.01em; }
+.flight .meta { color: var(--ink-2); font-size: 13px; display: flex; gap: 6px 16px; flex-wrap: wrap; margin-top: 3px; }
+.flight .meta span { white-space: nowrap; }
+.flight .badges { margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap; }
+
+/* KPI tiles */
+.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
+.kpi { padding: 14px 16px; }
+.kpi .label { color: var(--ink-2); font-size: 12.5px; }
+.kpi .value { font-size: 24px; font-weight: 650; letter-spacing: -0.02em; margin-top: 2px; }
+.kpi .value small { font-size: 13px; font-weight: 500; color: var(--ink-2); margin-left: 3px; letter-spacing: 0; }
+.kpi .note { color: var(--muted); font-size: 12px; margin-top: 2px; }
+
+/* status badge: colour + icon + label, never colour alone */
+.badge {
+  display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px;
+  border-radius: 999px; border: 1px solid var(--border); background: var(--surface-2);
+  font-size: 12.5px; font-weight: 600; white-space: nowrap;
+}
+.badge .dot { width: 8px; height: 8px; border-radius: 50%; }
+.badge.good .dot { background: var(--good); }
+.badge.warning .dot { background: var(--warning); }
+.badge.serious .dot { background: var(--serious); }
+.badge.critical .dot { background: var(--critical); }
+.badge.neutral .dot { background: var(--muted); }
+
+/* filters */
+.filters { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; padding: 12px 14px; }
+.chip {
+  display: inline-flex; align-items: center; gap: 7px; height: 32px; padding: 0 12px;
+  border-radius: 999px; border: 1px solid var(--border); background: var(--surface);
+  cursor: pointer; font-size: 13px; font-weight: 550; user-select: none;
+}
+.chip[aria-pressed="false"] { opacity: .45; }
+.chip[aria-pressed="false"] .count { text-decoration: line-through; }
+.chip .count { color: var(--muted); font-weight: 500; font-variant-numeric: tabular-nums; }
+.chip svg { flex: none; }
+.filters .spacer { flex: 1; }
+.search, .select {
+  height: 32px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); padding: 0 10px;
+}
+.search { width: 220px; max-width: 100%; }
+
+/* chart */
+.seg { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; margin-left: auto; }
+.seg button { border: 0; background: transparent; padding: 0 12px; height: 30px; cursor: pointer; font-size: 13px; font-weight: 550; color: var(--ink-2); }
+.seg button + button { border-left: 1px solid var(--border); }
+.seg button[aria-pressed="true"] { background: var(--surface-2); color: var(--ink); }
+.chart { position: relative; width: 100%; }
+.chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+.chart .axis text { fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.chart .grid line { stroke: var(--grid); stroke-width: 1; }
+.chart .baseline { stroke: var(--axis); stroke-width: 1; }
+.chart .phase-label { fill: var(--ink-2); font-size: 11px; font-weight: 550; }
+.chart .profile { fill: none; stroke: var(--line); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; opacity: .55; }
+.chart .mk { cursor: pointer; }
+.chart .mk .shape { stroke: var(--surface); stroke-width: 2; }
+.chart .sel-ring { fill: none; stroke: var(--ink); stroke-width: 2; }
+.chart .crosshair { stroke: var(--ink-2); stroke-width: 1; }
+.chart-note { color: var(--muted); font-size: 12px; margin-top: 6px; }
+.tooltip {
+  position: absolute; pointer-events: none; z-index: 5; min-width: 180px; max-width: 280px;
+  background: var(--surface); border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--shadow);
+  padding: 9px 11px; font-size: 12.5px; opacity: 0; transition: opacity .08s;
+}
+.tooltip.on { opacity: 1; }
+.tooltip .t-head { display: flex; align-items: center; gap: 7px; font-weight: 650; color: var(--ink); }
+.tooltip .t-sub { color: var(--muted); margin: 1px 0 6px; }
+.tooltip .t-row { display: flex; justify-content: space-between; gap: 12px; color: var(--ink-2); }
+.tooltip .t-row b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+
+/* layout grids */
+.two { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 16px; }
+@media (max-width: 1000px) { .two { grid-template-columns: minmax(0, 1fr); } .detail-panel { position: static; } }
+#map { height: 420px; border-radius: 0 0 14px 14px; background: var(--surface-2); }
+.leaflet-container { font: inherit; background: var(--surface-2); }
+.leaflet-popup-content-wrapper, .leaflet-popup-tip { background: var(--surface); color: var(--ink); box-shadow: var(--shadow); }
+.leaflet-popup-content { margin: 10px 12px; font-size: 12.5px; }
+.leaflet-container a.leaflet-popup-close-button { color: var(--muted); }
+.leaflet-control-attribution { font-size: 10px; }
+:root[data-theme="dark"] .leaflet-control-attribution { background: rgba(26,26,25,.8) !important; color: #898781; }
+:root[data-theme="dark"] .leaflet-control-attribution a { color: #c3c2b7; }
+.map-fallback svg { width: 100%; height: 420px; display: block; }
+
+/* insight cards */
+.insights { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 12px; }
+.ins .card-h { justify-content: space-between; }
+.kv { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 12px; margin: 0; }
+.kv dt { color: var(--ink-2); white-space: nowrap; }
+.kv dd { margin: 0; text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.kv dd .hint { display: block; font-weight: 450; color: var(--muted); font-size: 12px; }
+.empty-note { color: var(--muted); }
+
+/* table + details */
+.tbl-wrap { max-height: 560px; overflow: auto; border-top: 1px solid var(--border); }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+thead th {
+  position: sticky; top: 0; z-index: 1; background: var(--surface); text-align: left; font-weight: 600;
+  color: var(--ink-2); font-size: 12px; padding: 9px 10px; border-bottom: 1px solid var(--border); white-space: nowrap;
+}
+tbody td { padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+tbody tr { cursor: pointer; }
+tbody tr:hover { background: var(--surface-2); }
+tbody tr.sel { background: var(--surface-2); box-shadow: inset 3px 0 0 var(--accent); }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+td.time { font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--ink-2); }
+td .ev { display: flex; align-items: center; gap: 8px; font-weight: 600; white-space: nowrap; }
+td .det { color: var(--muted); font-size: 12px; max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.phase-tag { display: inline-block; padding: 1px 8px; border-radius: 6px; background: var(--surface-2); color: var(--ink-2); font-size: 12px; white-space: nowrap; }
+.detail-panel { position: sticky; top: 16px; }
+.detail-panel .ev-title { display: flex; align-items: center; gap: 9px; font-size: 16px; font-weight: 650; }
+.detail-panel .ev-sub { color: var(--muted); font-size: 12.5px; margin: 2px 0 12px; }
+.detail-panel h4 { margin: 16px 0 8px; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); font-weight: 600; }
+.detail-panel pre {
+  margin: 0; padding: 10px; border-radius: 8px; background: var(--surface-2); font-size: 12px;
+  overflow: auto; max-height: 220px; white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.detail-panel summary { cursor: pointer; color: var(--ink-2); font-size: 12.5px; margin-top: 14px; }
+.nav { display: flex; gap: 8px; margin-top: 14px; }
+.hidden { display: none !important; }
+.drag-overlay {
+  position: fixed; inset: 0; z-index: 2000; display: none; align-items: center; justify-content: center;
+  background: rgba(13,13,13,.45); color: #fff; font-size: 20px; font-weight: 650; pointer-events: none;
+}
+body.dragging .drag-overlay { display: flex; }
+.footer { margin-top: 24px; color: var(--muted); font-size: 12px; text-align: center; }
+</style>
+</head>
+<body>
+<div class="drag-overlay">Drop the events CSV to load it</div>
+<div class="wrap">
+  <header class="topbar">
+    <div class="brand">
+      <svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+        <path d="M21 16v-2l-8-5V3.5a1.5 1.5 0 0 0-3 0V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5l8 2.5z"/>
+      </svg>
+      <div>
+        <h1>Flight Events Viewer</h1>
+        <div class="file" id="fileName">Load an events CSV from Events/output</div>
+      </div>
+    </div>
+    <input type="file" id="fileInput" accept=".csv,text/csv" hidden>
+    <button class="btn primary" id="openBtn" type="button">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M17 8l-5-5-5 5"/><path d="M12 3v12"/></svg>
+      Open CSV
+    </button>
+    <button class="btn icon" id="themeBtn" type="button" aria-label="Switch light/dark theme" title="Switch light/dark theme">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+    </button>
+  </header>
+
+  <div id="error" class="error hidden" role="alert"></div>
+
+  <section id="empty" class="drop" aria-label="Load a file">
+    <svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M8 13h8M8 17h5"/></svg>
+    <h2>Drop an events CSV here</h2>
+    <p>Open a <code>*_events.csv</code> file written by <code>Events/parse_events.py</code> to see the flight profile, map, takeoff and landing analysis and every event.</p>
+    <button class="btn primary" id="openBtn2" type="button">Choose a file</button>
+    <div class="hint">The file is read in your browser only - nothing is uploaded anywhere.</div>
+  </section>
+
+  <main id="app" class="hidden">
+    <section class="card flight" id="flightHeader"></section>
+    <section class="kpis section" id="kpis"></section>
+
+    <section class="card section">
+      <div class="filters" id="filters" role="toolbar" aria-label="Event filters"></div>
+    </section>
+
+    <section class="card section">
+      <div class="card-h">
+        <h3 id="chartTitle">Flight profile</h3>
+        <span class="sub" id="chartSub"></span>
+        <div class="seg" id="metricSeg" role="group" aria-label="Profile measure">
+          <button type="button" data-m="alt" aria-pressed="true">Altitude</button>
+          <button type="button" data-m="ias" aria-pressed="false">IAS</button>
+          <button type="button" data-m="gs" aria-pressed="false">Ground speed</button>
+          <button type="button" data-m="vs" aria-pressed="false">Vertical speed</button>
+        </div>
+      </div>
+      <div class="card-b">
+        <div class="chart" id="chart"><div class="tooltip" id="tip"></div></div>
+        <div class="chart-note">Values at each event; the line joins them in time order. Shaded bands are the flight phases. Hover for details, click to select.</div>
+      </div>
+    </section>
+
+    <section class="section insights" id="insights"></section>
+
+    <section class="card section">
+      <div class="card-h"><h3>Event positions</h3><span class="sub" id="mapSub"></span></div>
+      <div class="card-b" style="padding:12px 0 0"><div id="map"></div></div>
+    </section>
+
+    <section class="section two">
+      <div class="card">
+        <div class="card-h"><h3>Events</h3><span class="sub" id="tableSub"></span></div>
+        <div class="card-b" style="padding:12px 0 0">
+          <div class="tbl-wrap">
+            <table>
+              <thead><tr>
+                <th class="num">#</th><th>Time (UTC)</th><th>Event</th><th>Phase</th>
+                <th class="num">Alt ft</th><th class="num">IAS kt</th><th class="num">GS kt</th><th class="num">V/S fpm</th><th>Details</th>
+              </tr></thead>
+              <tbody id="tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+      <aside class="card detail-panel" id="detail" aria-live="polite"></aside>
+    </section>
+    <div class="footer">Rule definitions: Events/docs/event_rules.md · Columns and details: Events/docs/eventscsv_schema.md</div>
+  </main>
+</div>
+
+<script>
+"use strict";
+
+// ---------------------------------------------------------------------------
+// Event catalogue: category (colour + marker shape) and alert severity
+// ---------------------------------------------------------------------------
+const CATS = {
+  milestone:  { label: "Flight milestones", color: "--cat-1", shape: "circle" },
+  config:     { label: "Configuration",     color: "--cat-2", shape: "square" },
+  engines:    { label: "Engines & APU",     color: "--cat-3", shape: "diamond" },
+  autoflight: { label: "Autoflight",        color: "--cat-4", shape: "triangle" },
+  alert:      { label: "Alerts",            color: "--critical", shape: "alert" },
+  system:     { label: "Sim & session",     color: "--muted", shape: "dot" },
+};
+const MILESTONES = new Set(["AIRCRAFT_READY", "PUSHBACK_STARTED", "PUSHBACK_ENDED", "TAXI_OUT_STARTED",
+  "TAXI_OUT_ENDED", "TAKEOFF_ROLL_STARTED", "LIFTOFF", "INITIAL_CLIMB", "TOC", "CRUISE", "TOD", "DESCENT",
+  "FINAL_APPROACH", "TOUCHDOWN", "TAXI_IN_STARTED", "TAXI_IN_ENDED", "PARKED_AT_GATE", "FLIGHT_COMPLETED"]);
+const SEVERITY = {
+  HARD_LANDING: "critical", STALL_WARNING_STARTED: "critical", GPWS_WARNING: "critical",
+  OVERSPEED_STARTED: "critical", LANDING_GEAR_DAMAGED: "critical", TCAS_RA: "critical",
+  OVERWEIGHT_TAKEOFF: "critical", LANDING_BELOW_FINAL_RESERVE: "critical",
+  OVERWEIGHT_LANDING: "warning", TAKEOFF_FUEL_BELOW_MINIMUM: "warning", DIVERSION: "warning",
+  GO_AROUND: "warning", REJECTED_TAKEOFF: "warning", UNSTABLE_APPROACH: "warning",
+  EXCESSIVE_BANK_STARTED: "warning", TCAS_TA: "warning",
+  OVERSPEED_ENDED: "ended", STALL_WARNING_ENDED: "ended", EXCESSIVE_BANK_ENDED: "ended",
+};
+function categoryOf(id) {
+  if (SEVERITY[id]) return "alert";
+  if (MILESTONES.has(id)) return "milestone";
+  if (/^(GEAR_|FLAPS_|SPOILERS_|REVERSERS_|PARKING_BRAKE_|REFUELING|DEFUELING)/.test(id)) return "config";
+  if (/^(ENGINE_|APU_)/.test(id)) return "engines";
+  if (/^(AP1_|AP2_|AUTOTHRUST_|APPROACH_MODE|LOC_|GLIDESLOPE_)/.test(id)) return "autoflight";
+  return "system";
+}
+const SEV_COLOR = { critical: "--critical", warning: "--warning", ended: "--muted" };
+function colorVar(ev) { return ev.cat === "alert" ? SEV_COLOR[ev.sev] : CATS[ev.cat].color; }
+function cssVar(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
+
+const PHASES = {
+  preflight: "Preflight", pushback: "Pushback", taxi_out: "Taxi out", takeoff_roll: "Takeoff",
+  initial_climb: "Initial climb", climb: "Climb", cruise: "Cruise", descent: "Descent",
+  approach: "Approach", final_approach: "Final", go_around: "Go-around", landing_roll: "Landing",
+  taxi_in: "Taxi in", parked: "Parked", completed: "Completed", unknown: "Unknown",
+};
+const phaseName = (p) => PHASES[p] || (p || "").replace(/_/g, " ");
+
+const METRICS = {
+  alt: { key: "alt", label: "Altitude", unit: "ft MSL" },
+  ias: { key: "ias", label: "Indicated airspeed", unit: "kt" },
+  gs:  { key: "gs",  label: "Ground speed", unit: "kt" },
+  vs:  { key: "vs",  label: "Vertical speed", unit: "fpm" },
+};
+
+// ---------------------------------------------------------------------------
+// Formatting
+// ---------------------------------------------------------------------------
+const nf0 = new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 });
+const nf1 = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
+const nf2 = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const isNum = (v) => typeof v === "number" && Number.isFinite(v);
+function num(v, f = nf0) { return isNum(v) ? f.format(v) : "—"; }
+function dur(s) {
+  if (!isNum(s)) return "—";
+  if (s < 59.95) return `${nf1.format(s)} s`;
+  const total = Math.round(s);
+  const h = Math.floor(total / 3600), m = Math.floor((total % 3600) / 60), r = total % 60;
+  if (h) return `${h} h ${m} min`;
+  return r ? `${m} min ${r} s` : `${m} min`;
+}
+const clock = (t) => new Date(t).toISOString().slice(11, 19);
+const hhmm = (t) => new Date(t).toISOString().slice(11, 16);
+function humanize(key) {
+  const s = key.replace(/_(fpm|kt|ft|kg_h|kg|nm|m|deg_s|deg|g|s|pct)$/, "").replace(/_/g, " ");
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+const LABELS = {
+  touchdown_peak_g: "Peak load factor", stable_at_1000ft: "Stable at 1,000 ft", stable_at_500ft: "Stable at 500 ft",
+  headwind_kt: "Wind along runway", crosswind_kt: "Crosswind", rotation_ias_kt: "Rotation speed",
+  rotation_rate_deg_s: "Rotation rate", gate_height_ft: "Gate (above runway)", speed_vs_threshold_kt: "Speed vs threshold",
+  height_above_runway_ft: "Height above runway", landing_roll_end: "Landing roll ended", bounce_count: "Bounces",
+  go_around_number: "Go-around number", time_to_taxi_speed_s: "Time to taxi speed", distance_to_taxi_speed_m: "Distance to taxi speed",
+};
+function fmtValue(key, v) {
+  if (v === null || v === undefined) return "—";
+  if (typeof v === "boolean") return v ? "Yes" : "No";
+  if (Array.isArray(v)) return v.map((x) => String(x).replace(/_/g, " ")).join(", ") || "—";
+  if (typeof v === "object") return JSON.stringify(v);
+  if (typeof v === "string") return v.replace(/_/g, " ");
+  if (key === "headwind_kt") return v < 0 ? `Tailwind ${nf0.format(-v)} kt` : v > 0 ? `Headwind ${nf0.format(v)} kt` : "Calm";
+  if (key === "crosswind_kt") return v === 0 ? "None" : `${nf0.format(Math.abs(v))} kt from the ${v > 0 ? "right" : "left"}`;
+  if (key === "speed_vs_threshold_kt") return `${v > 0 ? "+" : ""}${nf0.format(v)} kt`;
+  const units = [["_kg_h", "kg/h"], ["_fpm", "fpm"], ["_kt", "kt"], ["_ft", "ft"], ["_kg", "kg"], ["_nm", "nm"],
+    ["_deg_s", "°/s"], ["_deg", "°"], ["_g", "g"], ["_pct", "%"], ["_m", "m"]];
+  if (key.endsWith("_s") && !key.endsWith("_deg_s")) return dur(v);
+  for (const [suffix, unit] of units) if (key.endsWith(suffix)) {
+    const f = unit === "g" ? nf2 : (unit === "°" || unit === "°/s" || unit === "nm") ? nf1 : nf0;
+    return `${f.format(v)} ${unit}`;
+  }
+  return nf2.format(v);
+}
+const labelOf = (key) => LABELS[key] || humanize(key);
+function detailSummary(d) {
+  const keys = Object.keys(d || {});
+  if (!keys.length) return "";
+  return keys.slice(0, 3).map((k) => `${labelOf(k)}: ${fmtValue(k, d[k])}`).join(" · ") + (keys.length > 3 ? " …" : "");
+}
+
+// ---------------------------------------------------------------------------
+// CSV parsing (RFC 4180: quoted fields, "" escapes, newlines inside quotes)
+// ---------------------------------------------------------------------------
+function parseCSV(text) {
+  const rows = []; let row = [], field = "", quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quoted) {
+      if (c === '"') { if (text[i + 1] === '"') { field += '"'; i++; } else quoted = false; }
+      else field += c;
+    } else if (c === '"') quoted = true;
+    else if (c === ",") { row.push(field); field = ""; }
+    else if (c === "\n") { row.push(field); rows.push(row); row = []; field = ""; }
+    else if (c !== "\r") field += c;
+  }
+  if (field !== "" || row.length) { row.push(field); rows.push(row); }
+  return rows.filter((r) => r.length > 1 || r[0] !== "");
+}
+const REQUIRED = ["event_id", "sim_timestamp_utc", "flight_phase", "latitude", "longitude", "altitude_msl_ft"];
+function toEvents(text) {
+  const rows = parseCSV(text.replace(/^﻿/, ""));
+  if (rows.length < 2) throw new Error("The file has no event rows.");
+  const header = rows[0].map((h) => h.trim());
+  const missing = REQUIRED.filter((c) => !header.includes(c));
+  if (missing.length) throw new Error(`This doesn't look like an events CSV - missing column(s): ${missing.join(", ")}.`);
+  const col = Object.fromEntries(header.map((h, i) => [h, i]));
+  const get = (r, c) => (col[c] === undefined ? "" : (r[col[c]] ?? ""));
+  const n = (v) => { const x = parseFloat(v); return Number.isFinite(x) ? x : null; };
+  const events = rows.slice(1).map((r, i) => {
+    let details = {};
+    try { details = JSON.parse(get(r, "details") || "{}") || {}; } catch { details = { raw: get(r, "details") }; }
+    const id = get(r, "event_id");
+    const cat = categoryOf(id);
+    return {
+      i, seq: n(get(r, "event_sequence")) ?? i + 1, id, name: get(r, "event_name") || id,
+      t: Date.parse(get(r, "sim_timestamp_utc")), recorded: get(r, "recorded_at_utc"), sim: get(r, "sim_timestamp_utc"),
+      phase: get(r, "flight_phase") || "unknown", flight: get(r, "flight_id"),
+      lat: n(get(r, "latitude")), lon: n(get(r, "longitude")), alt: n(get(r, "altitude_msl_ft")),
+      ias: n(get(r, "ias_kt")), gs: n(get(r, "ground_speed_kt")), vs: n(get(r, "vertical_speed_fpm")),
+      hdg: n(get(r, "heading_true_deg")), details, cat, sev: SEVERITY[id] || null,
+    };
+  }).filter((e) => Number.isFinite(e.t));
+  if (!events.length) throw new Error("No rows with a valid sim_timestamp_utc.");
+  events.sort((a, b) => a.t - b.t || a.seq - b.seq);
+  events.forEach((e, k) => { e.i = k; });
+  return events;
+}
+
+// ---------------------------------------------------------------------------
+// State
+// ---------------------------------------------------------------------------
+const state = { events: [], fileName: "", cats: new Set(Object.keys(CATS)), phase: "all", q: "", metric: "alt", sel: null };
+const $ = (id) => document.getElementById(id);
+const first = (id) => state.events.find((e) => e.id === id);
+const last = (id) => [...state.events].reverse().find((e) => e.id === id);
+const all = (id) => state.events.filter((e) => e.id === id);
+function visible() {
+  const q = state.q.trim().toLowerCase();
+  return state.events.filter((e) => state.cats.has(e.cat)
+    && (state.phase === "all" || e.phase === state.phase)
+    && (!q || e.name.toLowerCase().includes(q) || e.id.toLowerCase().includes(q)
+        || JSON.stringify(e.details).toLowerCase().includes(q)));
+}
+
+// ---------------------------------------------------------------------------
+// Marker shapes (SVG) - shape is the second channel next to colour
+// ---------------------------------------------------------------------------
+function shapeSVG(ev, x, y, scale = 1) {
+  const c = `var(${colorVar(ev)})`;
+  const shape = CATS[ev.cat].shape, s = 4.5 * scale;
+  const style = `style="fill:${c}"`;
+  switch (shape) {
+    case "square": return `<rect class="shape" ${style} x="${x - s}" y="${y - s}" width="${2 * s}" height="${2 * s}" rx="1.5"/>`;
+    case "diamond": { const d = s * 1.3; return `<path class="shape" ${style} d="M${x},${y - d}L${x + d},${y}L${x},${y + d}L${x - d},${y}Z"/>`; }
+    case "triangle": { const d = s * 1.25; return `<path class="shape" ${style} d="M${x},${y - d}L${x + d},${y + d * .8}L${x - d},${y + d * .8}Z"/>`; }
+    case "alert": {
+      const r = 6.5 * scale, ink = ev.sev === "warning" ? "#0b0b0b" : "#fff";
+      return `<circle class="shape" ${style} cx="${x}" cy="${y}" r="${r}"/>` +
+        `<text x="${x}" y="${y + 3.6 * scale}" text-anchor="middle" font-size="${10 * scale}" font-weight="800" fill="${ink}" pointer-events="none">${ev.sev === "ended" ? "✓" : "!"}</text>`;
+    }
+    case "dot": return `<circle class="shape" ${style} cx="${x}" cy="${y}" r="${s * .9}"/>`;
+    default: return `<circle class="shape" ${style} cx="${x}" cy="${y}" r="${s}"/>`;
+  }
+}
+function swatch(ev, size = 16) {
+  const h = size / 2;
+  return `<svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" aria-hidden="true">${shapeSVG(ev, h, h, size / 18)}</svg>`;
+}
+function catSwatch(cat) {
+  const sev = cat === "alert" ? "critical" : null;
+  return swatch({ cat, sev }, 16);
+}
+
+// ---------------------------------------------------------------------------
+// Header, KPIs, insight cards
+// ---------------------------------------------------------------------------
+function landingRating(rate, g) {
+  if (!isNum(rate)) return null;
+  if (rate >= 600 || (isNum(g) && g >= 2.6)) return ["critical", "Hard landing"];
+  if (rate >= 400) return ["warning", "Firm landing"];
+  if (rate >= 200) return ["good", "Normal landing"];
+  return ["good", "Smooth landing"];
+}
+function badge(kind, text) { return `<span class="badge ${kind}"><span class="dot"></span>${esc(text)}</span>`; }
+
+function renderHeader() {
+  const ev = state.events, loaded = first("AIRCRAFT_LOADED");
+  const title = loaded?.details?.aircraft_title || "Flight";
+  const lift = first("LIFTOFF"), td = last("TOUCHDOWN");
+  const date = new Date(ev[0].t).toISOString().slice(0, 10);
+  const ga = all("GO_AROUND").length, unstable = all("UNSTABLE_APPROACH").length, hard = all("HARD_LANDING").length;
+  const rto = all("REJECTED_TAKEOFF").length;
+  const badges = [];
+  const done = first("FLIGHT_COMPLETED");
+  badges.push(done ? badge("good", "Flight completed") : badge("neutral", "Not completed"));
+  if (rto) badges.push(badge("warning", `${rto} rejected takeoff${rto > 1 ? "s" : ""}`));
+  if (ga) badges.push(badge("warning", `${ga} go-around${ga > 1 ? "s" : ""}`));
+  if (unstable) badges.push(badge("warning", `${unstable} unstable gate${unstable > 1 ? "s" : ""}`));
+  const div = first("DIVERSION");
+  if (div) badges.push(badge("warning", div.details.landed_at_icao ? `Diverted to ${div.details.landed_at_icao}` : "Diverted"));
+  if (first("OVERWEIGHT_TAKEOFF")) badges.push(badge("critical", "Overweight takeoff"));
+  if (first("OVERWEIGHT_LANDING")) badges.push(badge("warning", "Overweight landing"));
+  if (first("TAKEOFF_FUEL_BELOW_MINIMUM")) badges.push(badge("warning", "Takeoff fuel below minimum"));
+  if (first("LANDING_BELOW_FINAL_RESERVE")) badges.push(badge("critical", "Landed below final reserve"));
+  if (hard) badges.push(badge("critical", "Hard landing"));
+  else if (td) { const r = landingRating(td.details.touchdown_descent_rate_fpm, td.details.touchdown_peak_g); if (r && r[0] !== "critical") badges.push(badge(r[0], r[1])); }
+  $("flightHeader").innerHTML = `
+    <div>
+      <div class="title">${esc(title)}</div>
+      <div class="meta">
+        <span>${date}</span>
+        ${lift ? `<span>Departed ${hhmm(lift.t)}Z</span>` : ""}
+        ${td ? `<span>Landed ${hhmm(td.t)}Z</span>` : ""}
+        <span>${ev.length} events</span>
+        <span title="flight_id">ID ${esc((ev[0].flight || "").slice(0, 8))}…</span>
+      </div>
+    </div>
+    <div class="badges">${badges.join("")}</div>`;
+}
+
+function kpi(label, value, unit, note) {
+  return `<div class="card kpi"><div class="label">${esc(label)}</div><div class="value">${value}${unit ? `<small>${unit}</small>` : ""}</div>${note ? `<div class="note">${note}</div>` : ""}</div>`;
+}
+function splitDur(s) {
+  if (!isNum(s)) return ["—", ""];
+  const h = Math.floor(s / 3600), m = Math.round((s % 3600) / 60);
+  return h ? [`${h}<small>h</small> ${m}`, "min"] : [`${m}`, "min"];
+}
+function renderKPIs() {
+  const done = last("FLIGHT_COMPLETED")?.details || {};
+  const td = last("TOUCHDOWN")?.details || {};
+  const airborne = state.events.filter((e) => !["preflight", "pushback", "taxi_out", "takeoff_roll", "taxi_in", "parked", "completed"].includes(e.phase));
+  const maxAlt = Math.max(...airborne.map((e) => e.alt).filter(isNum), -Infinity);
+  const [bv, bu] = splitDur(done.block_time_s), [av, au] = splitDur(done.airborne_duration_s);
+  $("kpis").innerHTML = [
+    kpi("Block time", bv, bu, "Off-blocks to on-blocks"),
+    kpi("Airborne", av, au, isNum(done.airborne_distance_nm) ? `${nf0.format(done.airborne_distance_nm)} nm flown` : ""),
+    kpi("Trip fuel", num(done.trip_fuel_kg), "kg", isNum(done.block_fuel_kg) ? `Block fuel ${nf0.format(done.block_fuel_kg)} kg` : ""),
+    kpi("Highest altitude", num(isFinite(maxAlt) ? maxAlt : null), "ft", "At an event"),
+    kpi("Touchdown", num(td.touchdown_descent_rate_fpm), "fpm", isNum(td.touchdown_peak_g) ? `${nf2.format(td.touchdown_peak_g)} g peak` : ""),
+    kpi("Go-arounds", num(done.go_around_count ?? all("GO_AROUND").length), "", `${num(done.landing_count ?? all("TOUCHDOWN").length)} landing(s)`),
+  ].join("");
+}
+
+function card(title, status, rows, foot = "") {
+  const body = rows.filter(Boolean);
+  return `<article class="card ins">
+    <div class="card-h"><h3>${esc(title)}</h3>${status || ""}</div>
+    <div class="card-b">${body.length ? `<dl class="kv">${body.join("")}</dl>` : `<div class="empty-note">Not in this log.</div>`}${foot}</div>
+  </article>`;
+}
+function row(label, value, hint) {
+  if (value === undefined) return "";
+  return `<dt>${esc(label)}</dt><dd>${value}${hint ? `<span class="hint">${esc(hint)}</span>` : ""}</dd>`;
+}
+function dRow(d, key, label) { return key in (d || {}) ? row(label || labelOf(key), esc(fmtValue(key, d[key]))) : ""; }
+
+function renderInsights() {
+  const lift = first("LIFTOFF"), roll = first("TAKEOFF_ROLL_STARTED"), toc = first("TOC"), tod = first("TOD");
+  const fin = last("FINAL_APPROACH"), td = last("TOUCHDOWN"), ti = last("TAXI_IN_STARTED"), done = last("FLIGHT_COMPLETED");
+  const out = first("TAXI_OUT_ENDED"), tin = last("TAXI_IN_ENDED"), rev = last("REVERSERS_STOWED");
+  const gas = all("GO_AROUND"), uns = all("UNSTABLE_APPROACH"), rto = first("REJECTED_TAKEOFF");
+  const L = lift?.details || {};
+
+  // Takeoff
+  let tStatus = "";
+  if (rto) tStatus = badge("warning", "Rejected takeoff");
+  else if (isNum(L.headwind_kt) && L.headwind_kt <= -10) tStatus = badge("warning", "Strong tailwind");
+  else if (lift) tStatus = badge("good", "Airborne");
+  const rate = L.rotation_rate_deg_s;
+  const takeoff = card("Takeoff", tStatus, lift ? [
+    row("Liftoff speed", `${num(lift.ias)} kt`, `GS ${num(lift.gs)} kt`),
+    dRow(L, "rotation_ias_kt"),
+    "rotation_rate_deg_s" in L ? row("Rotation rate", esc(fmtValue("rotation_rate_deg_s", rate)),
+      isNum(rate) ? (rate < 2.5 ? "Slow - Airbus target ~3°/s" : rate > 4 ? "Fast - tail-strike risk" : "Normal (~3°/s)") : "") : "",
+    dRow(L, "pitch_deg", "Pitch at liftoff"),
+    dRow(L, "takeoff_roll_duration_s", "Takeoff roll"),
+    dRow(L, "takeoff_roll_distance_m", "Roll distance"),
+    "planned_vr_kt" in L ? row("Planned VR", esc(fmtValue("planned_vr_kt", L.planned_vr_kt)),
+      isNum(L.rotation_vs_planned_vr_kt) ? `Rotated ${fmtValue("speed_vs_threshold_kt", L.rotation_vs_planned_vr_kt)} vs VR` : "") : "",
+    dRow(L, "takeoff_weight_kg", "Takeoff weight"),
+    dRow(L, "zero_fuel_weight_kg", "Zero-fuel weight"),
+    dRow(L, "takeoff_fuel_kg", "Takeoff fuel"),
+    row("Flaps", esc(fmtValue("takeoff_flaps", L.takeoff_flaps)), L.planned_takeoff_flaps ? `Planned ${L.planned_takeoff_flaps}` : ""),
+    dRow(L, "headwind_kt"), dRow(L, "crosswind_kt"),
+  ] : rto ? [dRow(rto.details, "peak_ground_speed_kt"), row("Rejected at", `${num(rto.ias)} kt IAS`)] : []);
+
+  // Climb & cruise
+  const C = toc?.details || {}, T = tod?.details || {};
+  const climb = card("Climb", toc ? badge("neutral", `TOC ${num(toc.alt)} ft`) : "", toc ? [
+    dRow(C, "climb_duration_s", "Climb time"), dRow(C, "climb_altitude_gain_ft", "Altitude gained"),
+    dRow(C, "climb_average_vertical_speed_fpm", "Average climb rate"), dRow(C, "climb_fuel_used_kg", "Fuel used"),
+    dRow(C, "climb_average_fuel_flow_kg_h", "Average fuel flow"),
+  ] : []);
+  const cruise = card("Cruise", tod ? badge("neutral", `TOD ${hhmm(tod.t)}Z`) : "", tod ? [
+    dRow(T, "cruise_duration_s", "Cruise time"), dRow(T, "cruise_distance_nm", "Distance"),
+    dRow(T, "cruise_average_ground_speed_kt", "Average ground speed"), dRow(T, "cruise_fuel_used_kg", "Fuel used"),
+    dRow(T, "cruise_average_fuel_flow_kg_h", "Average fuel flow"),
+  ] : []);
+
+  // Approach
+  const D = td?.details || {};
+  let aStatus = "";
+  if (uns.length) aStatus = badge("warning", "Unstable");
+  else if (D.stable_at_1000ft === true && D.stable_at_500ft === true) aStatus = badge("good", "Stable");
+  else if (gas.length) aStatus = badge("warning", "Go-around");
+  const gateText = (v) => (v === true ? "Yes" : v === false ? "No" : "—");
+  const approach = card("Approach", aStatus, (fin || td || gas.length) ? [
+    fin ? row("Final approach", `${hhmm(fin.t)}Z`, `${num(fin.ias)} kt · ${num(fin.vs)} fpm`) : "",
+    "stable_at_1000ft" in D ? row("Stable at 1,000 ft", gateText(D.stable_at_1000ft)) : "",
+    "stable_at_500ft" in D ? row("Stable at 500 ft", gateText(D.stable_at_500ft)) : "",
+    ...uns.map((u) => row(`Unstable at ${num(u.details.gate_height_ft)} ft`, esc(fmtValue("reasons", u.details.reasons)))),
+    ...gas.map((g) => row(`Go-around ${g.details.go_around_number ?? ""}`, `${hhmm(g.t)}Z`,
+      `${fmtValue("trigger", g.details.trigger)} · ${num(g.details.height_above_runway_ft ?? g.details.radio_altitude_ft)} ft above runway`)),
+    fin ? dRow(fin.details, "descent_average_vertical_speed_fpm", "Average descent rate") : "",
+  ] : []);
+
+  // Landing
+  // The parser's HARD_LANDING event wins: it uses the lower limits for an overweight landing.
+  const rating = !td ? null : all("HARD_LANDING").length ? ["critical", "Hard landing"]
+    : landingRating(D.touchdown_descent_rate_fpm, D.touchdown_peak_g);
+  const landing = card("Landing", rating ? badge(rating[0], rating[1]) : "", td ? [
+    row("Touchdown rate", esc(fmtValue("touchdown_descent_rate_fpm", D.touchdown_descent_rate_fpm))),
+    dRow(D, "touchdown_peak_g"),
+    row("Touchdown speed", `${num(td.ias)} kt`, `GS ${num(td.gs)} kt`),
+    dRow(D, "pitch_deg", "Pitch"), dRow(D, "bank_deg", "Bank"), dRow(D, "bounce_count"),
+    dRow(D, "landing_weight_kg", "Landing weight"),
+    row("Flaps", esc(fmtValue("landing_flaps", D.landing_flaps)), D.planned_landing_flaps ? `Planned ${D.planned_landing_flaps}` : ""),
+    "landing_fuel_kg" in D ? row("Landing fuel", esc(fmtValue("landing_fuel_kg", D.landing_fuel_kg)),
+      isNum(D.planned_landing_fuel_kg) ? `Planned ${nf0.format(D.planned_landing_fuel_kg)} kg` : "") : "",
+    "threshold_speed_kt" in D ? row("Speed at 50 ft", esc(fmtValue("threshold_speed_kt", D.threshold_speed_kt)),
+      isNum(D.planned_vref_kt) ? `VREF ${nf0.format(D.planned_vref_kt)} kt (${fmtValue("speed_vs_threshold_kt", D.threshold_speed_vs_vref_kt)})` : "") : "",
+    dRow(D, "headwind_kt"), dRow(D, "crosswind_kt"),
+    ti ? dRow(ti.details, "time_to_taxi_speed_s") : "", ti ? dRow(ti.details, "distance_to_taxi_speed_m") : "",
+    ti ? row("Runway exit", esc(dur(ti.details.landing_roll_duration_s)), `${fmtValue("landing_roll_distance_m", ti.details.landing_roll_distance_m)} after touchdown`) : "",
+    rev ? dRow(rev.details, "reverse_duration_s", "Reverse thrust") : "",
+  ] : []);
+
+  // Summary
+  const S = done?.details || {};
+  const transfers = state.events.filter((e) => e.id === "REFUELING" || e.id === "DEFUELING");
+  const summary = card("Block & fuel", done ? badge("good", "Completed") : "", done || out || tin ? [
+    done ? dRow(S, "block_time_s", "Block time") : "", done ? dRow(S, "airborne_duration_s", "Airborne time") : "",
+    out ? row("Taxi out", esc(dur(out.details.taxi_out_duration_s)), `${fmtValue("taxi_out_distance_nm", out.details.taxi_out_distance_nm)}`) : "",
+    tin ? row("Taxi in", esc(dur(tin.details.taxi_in_duration_s)), `${fmtValue("taxi_in_distance_nm", tin.details.taxi_in_distance_nm)}`) : "",
+    done ? dRow(S, "block_fuel_kg", "Block fuel") : "",
+    done ? row("Trip fuel", esc(fmtValue("trip_fuel_kg", S.trip_fuel_kg)),
+      isNum(S.planned_trip_fuel_kg) ? `Planned ${nf0.format(S.planned_trip_fuel_kg)} kg (${fmtValue("speed_vs_threshold_kt", S.trip_fuel_vs_plan_kg).replace(" kt", " kg")})` : "") : "",
+    done ? dRow(S, "flight_fuel_used_kg", "Engine start to finish") : "",
+    ...transfers.map((e) => row(`${e.id === "REFUELING" ? "Refuelled" : "Defuelled"} ${hhmm(e.t)}Z`,
+      `${e.id === "REFUELING" ? "+" : "−"}${nf0.format(e.details.fuel_added_kg ?? e.details.fuel_removed_kg ?? 0)} kg`,
+      `${e.details.method}${e.details.airborne ? " · in flight" : ""} · ${nf0.format(e.details.fuel_before_kg)} → ${nf0.format(e.details.fuel_after_kg)} kg`)),
+  ] : []);
+
+  $("insights").innerHTML = takeoff + climb + cruise + approach + landing + summary;
+}
+
+// ---------------------------------------------------------------------------
+// Filters
+// ---------------------------------------------------------------------------
+function renderFilters() {
+  const counts = {};
+  state.events.forEach((e) => { counts[e.cat] = (counts[e.cat] || 0) + 1; });
+  const phases = [...new Set(state.events.map((e) => e.phase))];
+  const chips = Object.entries(CATS).filter(([k]) => counts[k]).map(([k, c]) =>
+    `<button type="button" class="chip" data-cat="${k}" aria-pressed="${state.cats.has(k)}" title="Show or hide ${c.label}">
+      ${catSwatch(k)}${esc(c.label)} <span class="count">${counts[k]}</span></button>`).join("");
+  $("filters").innerHTML = chips + `<span class="spacer"></span>
+    <select class="select" id="phaseSel" aria-label="Phase">
+      <option value="all">All phases</option>${phases.map((p) => `<option value="${esc(p)}" ${state.phase === p ? "selected" : ""}>${esc(phaseName(p))}</option>`).join("")}
+    </select>
+    <input class="search" id="search" type="search" placeholder="Search events or details" value="${esc(state.q)}" aria-label="Search events">`;
+  $("filters").querySelectorAll(".chip").forEach((b) => b.addEventListener("click", () => {
+    const k = b.dataset.cat;
+    state.cats.has(k) ? state.cats.delete(k) : state.cats.add(k);
+    b.setAttribute("aria-pressed", state.cats.has(k));
+    refresh();
+  }));
+  $("phaseSel").addEventListener("change", (e) => { state.phase = e.target.value; refresh(); });
+  $("search").addEventListener("input", (e) => { state.q = e.target.value; refresh(); });
+}
+
+// ---------------------------------------------------------------------------
+// Profile chart (SVG, one axis)
+// ---------------------------------------------------------------------------
+function niceStep(range, target) {
+  const raw = range / target, p = Math.pow(10, Math.floor(Math.log10(raw))), n = raw / p;
+  return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 2.5 ? 2.5 : n <= 5 ? 5 : 10) * p;
+}
+let chartGeom = null;
+function renderChart() {
+  const host = $("chart"), tip = $("tip");
+  const m = METRICS[state.metric];
+  const W = Math.max(320, host.clientWidth), H = W < 600 ? 260 : 320;
+  const pad = { l: 58, r: 14, t: 26, b: 30 };
+  const ev = state.events, vis = visible();
+  const t0 = ev[0].t, t1 = Math.max(ev[ev.length - 1].t, t0 + 60000);
+  const vals = ev.map((e) => e[m.key]).filter(isNum);
+  let lo = Math.min(0, ...vals), hi = Math.max(...vals, 1);
+  const step = niceStep(hi - lo || 1, 5);
+  lo = Math.floor(lo / step) * step; hi = Math.ceil(hi / step) * step;
+  const x = (t) => pad.l + (t - t0) / (t1 - t0) * (W - pad.l - pad.r);
+  const y = (v) => pad.t + (hi - v) / (hi - lo) * (H - pad.t - pad.b);
+  let svg = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(m.label)} at each event over time">`;
+
+  // phase bands
+  const bands = [];
+  ev.forEach((e, k) => {
+    if (!bands.length || bands[bands.length - 1].phase !== e.phase) bands.push({ phase: e.phase, a: e.t, b: e.t });
+    bands[bands.length - 1].b = ev[k + 1] ? ev[k + 1].t : t1;
+  });
+  bands.forEach((b, k) => {
+    const xa = x(b.a), xb = x(b.b), w = Math.max(0, xb - xa);
+    const fill = b.phase === "go_around" ? "var(--band-ga)" : k % 2 ? "var(--band-b)" : "var(--band-a)";
+    svg += `<rect x="${xa}" y="${pad.t}" width="${w}" height="${H - pad.t - pad.b}" style="fill:${fill}"><title>${esc(phaseName(b.phase))}</title></rect>`;
+    const label = phaseName(b.phase);
+    if (w > label.length * 6.4 + 8) svg += `<text class="phase-label" x="${xa + w / 2}" y="${pad.t - 9}" text-anchor="middle">${esc(label)}</text>`;
+  });
+
+  // grid + y axis
+  svg += `<g class="grid">`;
+  for (let v = lo; v <= hi + 1e-9; v += step) svg += `<line x1="${pad.l}" x2="${W - pad.r}" y1="${y(v)}" y2="${y(v)}"/>`;
+  svg += `</g><g class="axis">`;
+  for (let v = lo; v <= hi + 1e-9; v += step) svg += `<text x="${pad.l - 8}" y="${y(v) + 4}" text-anchor="end">${nf0.format(v)}</text>`;
+  svg += `<text x="${pad.l - 8}" y="${pad.t - 9}" text-anchor="end">${esc(m.unit)}</text>`;
+  // x axis ticks
+  const span = t1 - t0, mins = [1, 2, 5, 10, 15, 20, 30, 60, 120, 240];
+  const tick = (mins.find((mm) => span / (mm * 60000) <= (W < 600 ? 5 : 9)) || 240) * 60000;
+  for (let t = Math.ceil(t0 / tick) * tick; t <= t1; t += tick)
+    svg += `<text x="${x(t)}" y="${H - pad.b + 18}" text-anchor="middle">${hhmm(t)}Z</text>`;
+  svg += `</g>`;
+  if (lo < 0) svg += `<line class="baseline" x1="${pad.l}" x2="${W - pad.r}" y1="${y(0)}" y2="${y(0)}"/>`;
+  svg += `<line class="baseline" x1="${pad.l}" x2="${W - pad.r}" y1="${H - pad.b}" y2="${H - pad.b}"/>`;
+
+  // profile line through every event (context), markers for the filtered ones
+  const pts = ev.filter((e) => isNum(e[m.key])).map((e) => `${x(e.t).toFixed(1)},${y(e[m.key]).toFixed(1)}`);
+  if (pts.length > 1) svg += `<polyline class="profile" points="${pts.join(" ")}"/>`;
+  svg += `<line class="crosshair" id="cross" x1="0" x2="0" y1="${pad.t}" y2="${H - pad.b}" visibility="hidden"/>`;
+  const placed = vis.filter((e) => isNum(e[m.key]));
+  placed.forEach((e) => {
+    svg += `<g class="mk" data-i="${e.i}">${shapeSVG(e, x(e.t), y(e[m.key]))}</g>`;
+  });
+  const s = state.sel !== null ? ev[state.sel] : null;
+  if (s && isNum(s[m.key])) svg += `<circle class="sel-ring" cx="${x(s.t)}" cy="${y(s[m.key])}" r="10"/>`;
+  svg += `<rect id="hit" x="${pad.l}" y="${pad.t}" width="${W - pad.l - pad.r}" height="${H - pad.t - pad.b}" fill="transparent"/>`;
+  svg += `</svg>`;
+  host.innerHTML = svg;
+  host.appendChild(tip);
+  chartGeom = { x, y, placed, m, W, H };
+  $("chartTitle").textContent = `${m.label} profile`;
+  $("chartSub").textContent = `${placed.length} of ${ev.length} events shown`;
+
+  const hit = host.querySelector("#hit"), cross = host.querySelector("#cross");
+  const nearest = (px, py) => {
+    let best = null, bd = Infinity;
+    for (const e of placed) {
+      const dx = chartGeom.x(e.t) - px, dy = (chartGeom.y(e[m.key]) - py) * 0.35;
+      const d = dx * dx + dy * dy;
+      if (d < bd) { bd = d; best = e; }
+    }
+    return best && Math.sqrt(bd) < 60 ? best : null;
+  };
+  const toLocal = (evt) => {
+    const r = host.querySelector("svg").getBoundingClientRect(), k = W / r.width;
+    return [(evt.clientX - r.left) * k, (evt.clientY - r.top) * k, r.width / W];
+  };
+  hit.addEventListener("mousemove", (evt) => {
+    const [px, py, k] = toLocal(evt), e = nearest(px, py);
+    if (!e) { tip.classList.remove("on"); cross.setAttribute("visibility", "hidden"); hit.style.cursor = "default"; return; }
+    const ex = chartGeom.x(e.t), ey = chartGeom.y(e[m.key]);
+    cross.setAttribute("x1", ex); cross.setAttribute("x2", ex); cross.setAttribute("visibility", "visible");
+    hit.style.cursor = "pointer";
+    tip.innerHTML = tooltipHTML(e);
+    tip.classList.add("on");
+    const tw = tip.offsetWidth, th = tip.offsetHeight, hostW = host.clientWidth;
+    let left = ex * k + 14; if (left + tw > hostW) left = ex * k - tw - 14;
+    let top = Math.max(0, ey * k - th / 2);
+    tip.style.left = `${Math.max(0, left)}px`; tip.style.top = `${top}px`;
+    hit.dataset.near = e.i;
+  });
+  hit.addEventListener("mouseleave", () => { tip.classList.remove("on"); cross.setAttribute("visibility", "hidden"); });
+  hit.addEventListener("click", () => { if (hit.dataset.near !== undefined && tip.classList.contains("on")) select(+hit.dataset.near, true); });
+}
+function tooltipHTML(e) {
+  const d = Object.keys(e.details).slice(0, 3).map((k) => `<div class="t-row"><span>${esc(labelOf(k))}</span><b>${esc(fmtValue(k, e.details[k]))}</b></div>`).join("");
+  return `<div class="t-head">${swatch(e, 14)}${esc(e.name)}</div>
+    <div class="t-sub">${clock(e.t)}Z · ${esc(phaseName(e.phase))}</div>
+    <div class="t-row"><span>Altitude</span><b>${num(e.alt)} ft</b></div>
+    <div class="t-row"><span>IAS / GS</span><b>${num(e.ias)} / ${num(e.gs)} kt</b></div>
+    <div class="t-row"><span>Vertical speed</span><b>${num(e.vs)} fpm</b></div>${d}`;
+}
+
+// ---------------------------------------------------------------------------
+// Map (Leaflet when online; a plain SVG track otherwise)
+// ---------------------------------------------------------------------------
+let map = null, tiles = null, markerLayer = null, trackLayer = null, markers = new Map();
+// Esri canvas basemaps: no API key, quiet enough for data on top.
+const TILE = {
+  light: "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}",
+  dark: "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}",
+};
+const isDark = () => document.documentElement.dataset.theme === "dark"
+  || (!document.documentElement.dataset.theme && matchMedia("(prefers-color-scheme: dark)").matches);
+function renderMap(fit) {
+  const located = state.events.filter((e) => isNum(e.lat) && isNum(e.lon));
+  const vis = visible().filter((e) => isNum(e.lat) && isNum(e.lon));
+  $("mapSub").textContent = located.length ? `${vis.length} events with a position` : "No positions in this file";
+  if (typeof L === "undefined") return renderMapFallback(located, vis);
+  if (!map) {
+    map = L.map("map", { zoomControl: true, attributionControl: true, preferCanvas: true });
+    markerLayer = L.layerGroup().addTo(map);
+  }
+  const url = isDark() ? TILE.dark : TILE.light;
+  if (!tiles || tiles._url !== url) {
+    if (tiles) tiles.remove();
+    tiles = L.tileLayer(url, { maxZoom: 16,
+      attribution: "Tiles &copy; Esri &mdash; Esri, HERE, Garmin, &copy; OpenStreetMap contributors" }).addTo(map);
+  }
+  if (trackLayer) trackLayer.remove();
+  trackLayer = L.polyline(located.map((e) => [e.lat, e.lon]), { color: cssVar("--line"), weight: 2, opacity: 0.6 }).addTo(map);
+  markerLayer.clearLayers(); markers.clear();
+  const ring = cssVar("--surface");
+  vis.forEach((e) => {
+    const sel = e.i === state.sel;
+    const mk = L.circleMarker([e.lat, e.lon], {
+      radius: sel ? 9 : e.cat === "alert" ? 7 : 5.5, color: sel ? cssVar("--ink") : ring, weight: 2,
+      fillColor: cssVar(colorVar(e)), fillOpacity: 1,
+    }).bindTooltip(`${esc(e.name)} · ${clock(e.t)}Z`, { direction: "top", offset: [0, -6] })
+      .on("click", () => select(e.i, true));
+    mk.addTo(markerLayer); markers.set(e.i, mk);
+  });
+  if (fit && located.length) map.fitBounds(L.latLngBounds(located.map((e) => [e.lat, e.lon])), { padding: [24, 24] });
+  setTimeout(() => map.invalidateSize(), 0);
+}
+function renderMapFallback(located, vis) {
+  const el = $("map"); el.classList.add("map-fallback");
+  if (!located.length) { el.innerHTML = ""; return; }
+  const W = el.clientWidth || 800, H = 420, p = 30;
+  const lats = located.map((e) => e.lat), lons = located.map((e) => e.lon);
+  const la0 = Math.min(...lats), la1 = Math.max(...lats), lo0 = Math.min(...lons), lo1 = Math.max(...lons);
+  const k = Math.cos((la0 + la1) / 2 * Math.PI / 180);
+  const sx = (W - 2 * p) / Math.max((lo1 - lo0) * k, 1e-6), sy = (H - 2 * p) / Math.max(la1 - la0, 1e-6), s = Math.min(sx, sy);
+  const X = (lon) => p + (lon - lo0) * k * s, Y = (lat) => H - p - (lat - la0) * s;
+  let svg = `<svg viewBox="0 0 ${W} ${H}"><polyline points="${located.map((e) => `${X(e.lon)},${Y(e.lat)}`).join(" ")}" fill="none" stroke="var(--line)" stroke-width="2" opacity=".6"/>`;
+  vis.forEach((e) => { svg += `<g class="mk" data-i="${e.i}" style="cursor:pointer">${shapeSVG(e, X(e.lon), Y(e.lat))}<title>${esc(e.name)} ${clock(e.t)}Z</title></g>`; });
+  svg += `<text x="${W - 10}" y="${H - 10}" text-anchor="end" font-size="11" fill="var(--muted)">Map tiles need an internet connection - showing the track only</text></svg>`;
+  el.innerHTML = svg;
+  el.querySelectorAll(".mk").forEach((g) => g.addEventListener("click", () => select(+g.dataset.i, true)));
+}
+
+// ---------------------------------------------------------------------------
+// Table + details panel
+// ---------------------------------------------------------------------------
+function renderTable() {
+  const vis = visible();
+  $("tableSub").textContent = `${vis.length} of ${state.events.length}`;
+  $("tbody").innerHTML = vis.map((e) => `
+    <tr data-i="${e.i}" tabindex="0" class="${e.i === state.sel ? "sel" : ""}">
+      <td class="num">${e.seq}</td>
+      <td class="time">${clock(e.t)}</td>
+      <td><span class="ev">${swatch(e, 14)}${esc(e.name)}</span></td>
+      <td><span class="phase-tag">${esc(phaseName(e.phase))}</span></td>
+      <td class="num">${num(e.alt)}</td><td class="num">${num(e.ias)}</td><td class="num">${num(e.gs)}</td><td class="num">${num(e.vs)}</td>
+      <td><div class="det" title="${esc(detailSummary(e.details))}">${esc(detailSummary(e.details))}</div></td>
+    </tr>`).join("") || `<tr><td colspan="9" class="empty-note" style="padding:16px">No events match the filters.</td></tr>`;
+  $("tbody").querySelectorAll("tr[data-i]").forEach((tr) => {
+    tr.addEventListener("click", () => select(+tr.dataset.i, false));
+    tr.addEventListener("keydown", (k) => {
+      if (k.key === "Enter" || k.key === " ") { k.preventDefault(); select(+tr.dataset.i, false); }
+      if (k.key === "ArrowDown") { k.preventDefault(); tr.nextElementSibling?.focus(); }
+      if (k.key === "ArrowUp") { k.preventDefault(); tr.previousElementSibling?.focus(); }
+    });
+  });
+}
+function renderDetail() {
+  const el = $("detail");
+  const e = state.sel !== null ? state.events[state.sel] : null;
+  if (!e) {
+    el.innerHTML = `<div class="card-b"><div class="empty-note" style="padding:24px 4px">Select an event in the table, the chart or the map to see everything recorded with it.</div></div>`;
+    return;
+  }
+  const catLabel = e.cat === "alert" ? `Alert · ${e.sev === "ended" ? "ended" : e.sev}` : CATS[e.cat].label;
+  const keys = Object.keys(e.details);
+  el.innerHTML = `<div class="card-b">
+    <div class="ev-title">${swatch(e, 18)}${esc(e.name)}</div>
+    <div class="ev-sub">#${e.seq} · ${esc(catLabel)} · <code>${esc(e.id)}</code></div>
+    <dl class="kv">
+      ${row("Sim time", `${clock(e.t)}Z`)}
+      ${row("Phase after", esc(phaseName(e.phase)))}
+      ${row("Altitude", `${num(e.alt)} ft`)}
+      ${row("IAS / GS", `${num(e.ias)} / ${num(e.gs)} kt`)}
+      ${row("Vertical speed", `${num(e.vs)} fpm`)}
+      ${row("Heading", `${num(e.hdg)}° true`)}
+      ${row("Position", isNum(e.lat) ? `${e.lat.toFixed(4)}, ${e.lon.toFixed(4)}` : "—")}
+    </dl>
+    ${keys.length ? `<h4>Details</h4><dl class="kv">${keys.map((k) => row(labelOf(k), esc(fmtValue(k, e.details[k])))).join("")}</dl>` : ""}
+    <details><summary>Raw JSON</summary><pre>${esc(JSON.stringify(e.details, null, 2))}</pre></details>
+    <div class="nav">
+      <button class="btn" type="button" id="prevBtn">← Previous</button>
+      <button class="btn" type="button" id="nextBtn">Next →</button>
+    </div>
+  </div>`;
+  const vis = visible(), pos = vis.findIndex((v) => v.i === e.i);
+  $("prevBtn").disabled = pos <= 0; $("nextBtn").disabled = pos < 0 || pos >= vis.length - 1;
+  $("prevBtn").onclick = () => pos > 0 && select(vis[pos - 1].i, true);
+  $("nextBtn").onclick = () => pos >= 0 && pos < vis.length - 1 && select(vis[pos + 1].i, true);
+}
+function select(i, scrollTable) {
+  state.sel = i;
+  renderChart(); renderTable(); renderDetail();
+  const e = state.events[i];
+  if (map && markers.has(i)) { renderMap(false); map.panTo([e.lat, e.lon]); markers.get(i)?.openTooltip(); }
+  if (scrollTable) document.querySelector(`#tbody tr[data-i="${i}"]`)?.scrollIntoView({ block: "nearest" });
+}
+
+// ---------------------------------------------------------------------------
+// Loading
+// ---------------------------------------------------------------------------
+function refresh() {
+  if (!state.events.length) return;
+  renderChart(); renderMap(false); renderTable(); renderDetail();
+}
+function showError(msg) {
+  const el = $("error");
+  el.innerHTML = `<span class="ico">!</span><div><b>Couldn't open the file.</b> ${esc(msg)}</div>`;
+  el.classList.remove("hidden");
+}
+function load(text, name) {
+  try {
+    const events = toEvents(text);
+    Object.assign(state, { events, fileName: name, sel: null, phase: "all", q: "", cats: new Set(Object.keys(CATS)) });
+    $("error").classList.add("hidden");
+    $("empty").classList.add("hidden");
+    $("app").classList.remove("hidden");
+    $("fileName").textContent = name;
+    document.title = `${name.replace(/_events\.csv$/i, "")} · Flight Events Viewer`;
+    renderHeader(); renderKPIs(); renderFilters(); renderInsights();
+    renderChart(); renderMap(true); renderTable(); renderDetail();
+  } catch (err) { showError(err.message || String(err)); }
+}
+function readFile(file) {
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => load(String(reader.result), file.name);
+  reader.onerror = () => showError("The browser couldn't read it.");
+  reader.readAsText(file);
+}
+$("openBtn").addEventListener("click", () => $("fileInput").click());
+$("openBtn2").addEventListener("click", () => $("fileInput").click());
+$("fileInput").addEventListener("change", (e) => { readFile(e.target.files[0]); e.target.value = ""; });
+let dragDepth = 0;
+window.addEventListener("dragenter", (e) => { e.preventDefault(); dragDepth++; document.body.classList.add("dragging"); });
+window.addEventListener("dragleave", () => { if (--dragDepth <= 0) { dragDepth = 0; document.body.classList.remove("dragging"); } });
+window.addEventListener("dragover", (e) => e.preventDefault());
+window.addEventListener("drop", (e) => {
+  e.preventDefault(); dragDepth = 0; document.body.classList.remove("dragging");
+  readFile(e.dataTransfer?.files?.[0]);
+});
+
+document.querySelectorAll("#metricSeg button").forEach((b) => b.addEventListener("click", () => {
+  state.metric = b.dataset.m;
+  document.querySelectorAll("#metricSeg button").forEach((o) => o.setAttribute("aria-pressed", o === b));
+  if (state.events.length) renderChart();
+}));
+
+// theme: explicit choice wins over the OS setting
+(function initTheme() {
+  let saved = null;
+  try { saved = localStorage.getItem("events-viewer-theme"); } catch { /* storage unavailable */ }
+  if (saved === "light" || saved === "dark") document.documentElement.dataset.theme = saved;
+})();
+$("themeBtn").addEventListener("click", () => {
+  const next = isDark() ? "light" : "dark";
+  document.documentElement.dataset.theme = next;
+  try { localStorage.setItem("events-viewer-theme", next); } catch { /* storage unavailable */ }
+  if (state.events.length) { renderChart(); renderMap(false); renderTable(); renderDetail(); renderFilters(); }
+});
+matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", () => { if (state.events.length) refresh(); });
+
+let resizeTimer = null;
+new ResizeObserver(() => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => { if (state.events.length) { renderChart(); if (typeof L === "undefined") renderMap(false); } }, 120);
+}).observe(document.body);
+</script>
+</body>
+</html>

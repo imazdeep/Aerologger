@@ -1,0 +1,22 @@
+# Flight data - lives in Documents\Aerologger; not code
+flight_log_*.csv
+*.snapshot.json
+*.inprogress.csv
+processed/
+Events/output/
+
+# Runtime files
+telemetry_logger.log
+logger_sessions.log
+control/
+StreamDeckPlugin/com.aerologger.logger.sdPlugin/logs/
+
+# Python
+__pycache__/
+*.pyc
+
+# Editors / OS
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini

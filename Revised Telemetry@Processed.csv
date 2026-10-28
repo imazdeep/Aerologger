@@ -1,0 +1,70 @@
+Telemetry ID,Normalised Table Name,Category,Type,Format,Example
+flight_id,Flight ID,Flight Metadata,Essential,[FlightNumber]-[DD-MM-YY]-[HH:MM] [FlightNumber]- [Date]- [Zulu Time],BAW9876-26-10-26-14:30
+live_timestamp_utc,Live Timestamp UTC,Flight Metadata,Essential,YYYY-MM-DDTHH:mm:ssZ,2026-10-26T14:30:00Z
+simulator_timestamp_utc,Simulator Timestamp UTC,Flight Metadata,Essential,YYYY-MM-DDTHH:mm:ssZ,2026-10-26T14:30:00Z
+latitude_deg,Latitude,Navigation,Essential,Degree,37.7749°
+longitude_deg,Longitude,Navigation,Essential,Degree,-122.4194°
+ias_kt,Indicated Airspeed (kt),Speeds,Essential,Integer [No Decimal],120 knots
+tas_kt,True Airspeed (kt),Speeds,Essential,Integer [No Decimal],140 knots
+ground_speed_kt,Ground Speed (kt),Speeds,Essential,Integer [No Decimal],450 knots
+indicated_altitude_ft,Indicated Altitude,Navigation,Essential,Integer [No Decimal],35000 ft
+radio_altitude_ft,Radio Altitude (ft),Navigation,Essential,Integer [No Decimal],2500 ft
+heading_magnetic_deg,Magnetic Heading (deg),Navigation,Essential,Degree [No Decimal],270°
+vertical_speed_fpm,Vertical Speed (fpm),Speeds,Essential,Integer [No Decimal],0 fpm
+aircraft_gross_weight_kg,Aircraft Gross Weight (kg),Fuel & Weight,Essential,Integer [No Decimal],65000 kg
+fuel_total_kg,Fuel on Board (kg),Fuel & Weight,Essential,Integer [No Decimal],12000 kg
+fuel_center_kg,Center Tank Fuel (kg),Fuel & Weight,Good to Have,Integer [No Decimal],4000 kg
+fuel_left_wing_kg,Left Wing Fuel (kg),Fuel & Weight,Good to Have,Integer [No Decimal],4000 kg
+fuel_right_wing_kg,Right Wing Fuel (kg),Fuel & Weight,Good to Have,Integer [No Decimal],4000 kg
+aoa_deg,Angle of Attack,Flight Dynamics,Essential,Degree,2.5°
+bank_deg,Bank Angle,Flight Dynamics,Essential,Degree,0.0°
+pitch_deg,Pitch (deg),Flight Dynamics,Essential,Degree,2.5°
+mach,Mach,Speeds,Essential,Float,0.78
+pressure_altitude_ft,Pressure Altitude (ft),Navigation,Essential,Integer [No Decimal],35000 ft
+heading_true_deg,True Heading (deg),Navigation,Essential,Degree [No Decimal],270°
+elevator_trim_deg,Elevator Trim (deg),Flight Controls,Good to Have,Degree,1.5°
+flap_extension_pct,Flap Extension (%),Flight Controls,Good to Have,Percentage,15%
+spoiler_extension_pct,Spoiler Extension (%),Flight Controls,Good to Have,Percentage,0%
+pitch_rate_deg_s,Pitch Rate,Flight Dynamics,Good to Have,Degree,0.5°/s
+acceleration_vertical_mps2,Vertical Acceleration,Flight Dynamics,Good to Have,Float,9.81 m/s²
+engine_1_fuel_flow_kg_h,Engine 1 Fuel Flow,Engines,Essential,Integer [No Decimal],1200 kg/h
+engine_1_n1_pct,Engine 1 N1,Engines,Essential,Percentage,85%
+engine_1_n2_pct,Engine 1 N2,Engines,Essential,Percentage,92%
+engine_2_fuel_flow_kg_h,Engine 2 Fuel Flow (kg/h),Engines,Essential,Integer [No Decimal],1200 kg/h
+engine_2_n1_pct,Engine 2 N1,Engines,Essential,Percentage,85%
+engine_2_n2_pct,Engine 2 N2,Engines,Essential,Percentage,92%
+engine_1_egt_c,Engine 1 EGT (°C),Engines,Good to Have,Integer [No Decimal],650 °C
+engine_1_oil_pressure_psi,Engine 1 Oil Pressure (PSI),Engines,Good to Have,Integer [No Decimal],45 psi
+engine_1_oil_temp_c,Engine 1 Oil Temperature (°C),Engines,Good to Have,Integer [No Decimal],85 °C
+engine_2_egt_c,Engine 2 EGT (°C),Engines,Good to Have,Integer [No Decimal],650 °C
+engine_2_oil_pressure_psi,Engine 2 Oil Pressure (PSI),Engines,Good to Have,Integer [No Decimal],55 psi
+engine_2_oil_temp_c,Engine 2 Oil Temperature (°C),Engines,Good to Have,Integer [No Decimal],90 °C
+engine_3_fuel_flow_kg_h,Engine 3 Fuel Flow (kg/h),Engines,Essential,Integer [No Decimal],2400 kg/h
+engine_3_n1_pct,Engine 3 N1,Engines,Essential,Percentage,88%
+engine_3_n2_pct,Engine 3 N2,Engines,Essential,Percentage,92%
+engine_4_fuel_flow_kg_h,Engine 4 Fuel Flow (kg/h),Engines,Essential,Integer [No Decimal],2400 kg/h
+engine_4_n1_pct,Engine 4 N1,Engines,Essential,Percentage,88%
+engine_4_n2_pct,Engine 4 N2,Engines,Essential,Percentage,92%
+engine_3_egt_c,Engine 3 EGT (°C),Engines,Good to Have,Integer [No Decimal],650 °C
+engine_3_oil_pressure_psi,Engine 3 Oil Pressure (PSI),Engines,Good to Have,Integer [No Decimal],55 psi
+engine_3_oil_temp_c,Engine 3 Oil Temperature (°C),Engines,Good to Have,Integer [No Decimal],90 °C
+engine_4_egt_c,Engine 4 EGT (°C),Engines,Good to Have,Integer [No Decimal],650 °C
+engine_4_oil_pressure_psi,Engine 4 Oil Pressure (PSI),Engines,Good to Have,Integer [No Decimal],55 psi
+engine_4_oil_temp_c,Engine 4 Oil Temperature (°C),Engines,Good to Have,Integer [No Decimal],90 °C
+engine_total_fuel_flow_kg_h,Total Engine Fuel Flow (kg/h),Engines,Good to Have,Integer [No Decimal],2400 kg/h
+ambient_pressure_hpa,Ambient Pressure (hPa),Environment & Weather,Essential,Integer [No Decimal],1013 hPa
+pressure_setting_hpa,Pressure Setting (hPa),Environment & Weather,Essential,Integer [No Decimal],1013 hPa
+static_air_temp_c,Static Air Temp (C),Environment & Weather,Essential,Integer [No Decimal],-15 °C
+total_air_temp_c,Total Air Temp (°C),Environment & Weather,Essential,Integer [No Decimal],-10 °C
+wind_direction_true_deg,Wind Direction True (deg),Environment & Weather,Essential,Degree [No Decimal],270°
+wind_speed_kt,Wind Speed (kt),Environment & Weather,Essential,Degree [No Decimal],15 knots
+outside_air_temp_c,Outside Air Temp (°C),Environment & Weather,Essential,Integer [No Decimal],-15 °C
+on_ground_state,On Ground State,Simulation & State,Essential,Boolean,True
+sim_paused,Simulation Paused,Simulation & State,Essential,Boolean,False
+sim_rate,Simulation Rate,Simulation & State,Good to Have,Integer [No Decimal],1
+slew_active,Slew Active,Simulation & State,Good to Have,Integer [No Decimal],0
+left_wheel_rpm,	LEFT WHEEL RPM,	Flight Controls,	Good to Have,	Integer [No Decimal],	120
+right_wheel_rpm,	RIGHT WHEEL RPM,	Flight Controls,	Good to Have,	Integer [No Decimal],	120
+center_wheel_rpm,	CENTER WHEEL RPM,	Flight Controls,	Good to Have,	Integer [No Decimal],	130
+right_brake_position,	RIGHT_BRAKE_POSITION,	Flight Controls,	Good to Have,	Integer [No Decimal],	130
+left_brake_position,	LEFT BRAKE POSITION,	Flight Controls,	Good to Have,	Integer [No Decimal],	130
