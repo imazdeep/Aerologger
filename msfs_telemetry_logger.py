@@ -133,7 +133,8 @@ FLIGHT_LOG_SUFFIX = "_flightlog"          # <flight key>_flightlog.csv in the lo
 SNAPSHOT_SUFFIX = "_snapshot.json"        # <flight key>_snapshot.json next to it
 LOGS_FOLDER, PROCESSED_FOLDER, ANALYSIS_FOLDER = "logs", "processed", "analysis"
 SIMBRIEF_URL = "https://www.simbrief.com/api/xml.fetcher.php?userid={user}&json=1"
-PROCESSORS = [SCRIPT_DIR / "process_telemetry.py", SCRIPT_DIR / "Events" / "parse_events.py"]
+PROCESSORS = [SCRIPT_DIR / "process_telemetry.py", SCRIPT_DIR / "Events" / "parse_events.py",
+              SCRIPT_DIR / "flight_summary.py"]     # in this order: the summary needs the events
 
 SESSION_LOG_NAME = "logger_sessions.log"   # one readable line per milestone, in LOG_DIRECTORY
 
@@ -1270,17 +1271,20 @@ def process_flight_log(log_path):
         for line in output.splitlines():
             if line.strip():
                 log.info("[%s] %s", script.stem, line.rstrip())
-        if result.returncode:
+        if result.returncode and not (script.stem == "flight_summary" and "PENDING" in output):
             log.error("%s failed (exit code %d) - run it by hand on %s",
                       script.name, result.returncode, log_path)
             results.append(f"{script.stem} FAILED")
         elif script.stem == "process_telemetry":
             rows = re.search(r"Rows\s+(\d+) in", output)
             results.append(f"telemetry processed ({rows.group(1) if rows else '?'} rows)")
-        else:
+        elif script.stem == "parse_events":
             events = re.search(r"Events\s+(\d+) written", output)
             complete = "complete" if re.search(r"Export\s+complete", output) else "incomplete"
             results.append(f"events parsed ({events.group(1) if events else '?'} events, {complete})")
+        else:
+            upload = re.search(r"Upload\s+(.*)", output)
+            results.append("summary " + (upload.group(1).strip() if upload else "built"))
     session_note("PROCESSED", f"{flight_number}: " + "; ".join(results))
     say("Flight saved and processed in %s", Path(log_path).parent.parent)
 

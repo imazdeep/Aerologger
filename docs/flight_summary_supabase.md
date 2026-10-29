@@ -1,6 +1,8 @@
 # Flight summary — the one row per flight posted to Supabase
 
-**Status:** specification for review (nothing is built or uploaded yet).
+**Status:** built - `flight_summary.py`; table `public.flight_summary` in the Supabase project
+**Aerologger** (`fhbcyfbmryuwklivolhl`, EU Central). Uploads need the project's secret key in
+`supabase_settings.json` (not in git).
 
 ## Principles
 
@@ -448,10 +450,16 @@ create table public.flight_summary (
 alter table public.flight_summary enable row level security;
 ```
 
-## Open points
+## How it runs
 
-1. **Columns:** add, remove or rename anything above before it is built?
-2. **Sim time vs PC time for the flight times (columns 20–23):** proposed sim time (matches the
-   events); they are identical when you fly with the sim on live time.
-3. **Upload timing:** proposed automatically right after the processors finish, with a retry queue
-   when offline.
+- **Automatically** after every flight: the logger runs the telemetry processor, the event parser,
+  then `flight_summary.py`, and notes the result in `logger_sessions.log`.
+- **By hand:** `python flight_summary.py <flightlog.csv>` (build + upload), `--no-upload` (build
+  only), `--retry` (upload every pending flight).
+- **Offline or no key:** the CSV is still written and the flight is marked pending
+  (`<key>_upload_pending.txt` with the reason); every later run uploads pending flights first.
+- Flight times (columns 20–23) use sim time, matching the events; they equal real time when the sim
+  runs on live time.
+- Security: row-level security is on with no policies - nothing is readable or writable with the
+  public (publishable) key; only the secret key (this PC) can write. Add a read policy later for
+  any app that should read it.

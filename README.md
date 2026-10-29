@@ -48,6 +48,14 @@ extra sample straight away, so those moments are recorded to the frame, not at t
 ```
 `telemetry_logger.log` (same folder) keeps the full technical detail.
 
+## Flight summary on Supabase
+After the events, the logger runs `flight_summary.py`: it builds one row per flight (92 actual
+values - times, weights, fuel, cruise, takeoff, approach, landing, alerts; see
+`docs/flight_summary_supabase.md`), saves it as `analysis\<key>_analysis.csv` and upserts it to the
+`flight_summary` table of the Supabase project **Aerologger**. Put the project's secret key in
+`supabase_settings.json` (next to the script, never committed). Without a key or internet the
+flight is marked pending and uploaded on the next run (`python flight_summary.py --retry`).
+
 ## Where flights are saved
 ```
 Documents\Aerologger\

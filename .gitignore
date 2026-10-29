@@ -20,3 +20,8 @@ __pycache__/
 .idea/
 Thumbs.db
 desktop.ini
+
+# Supabase secret key - never commit
+supabase_settings.json
+# Summaries of logs from before the flight folders
+analysis/
