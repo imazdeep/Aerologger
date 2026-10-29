@@ -5,7 +5,7 @@ The sampling rate changes with the phase of flight.
 
 ## Project layout
 ```
-Aerologger_Python\
+Aerologger\
   Start_Logger.cmd, Stop_Logger.cmd     start / stop the logger
   supabase_settings.json                Supabase URL + secret key (not in git)
   requirements.txt
