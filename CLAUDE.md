@@ -42,3 +42,7 @@ Upload = PostgREST upsert on `flight_uuid`; failures leave `<key>_upload_pending
 - Push to a private GitHub repo (`gh repo create Aerologger --private --source=. --remote=origin --push`)
   - needs the user's approval.
 - "Problem 5" - aircraft profiles to blank fake zero values - deferred by the user.
+- Confirm the Fenix L-vars added for rule 3.3 (`L:S_ENG_MASTER_1/2`, `L:I_ENG_FIRE_1/2`) in the sim
+  with the Fenix loaded - e.g. a probe reading them while toggling a master switch. Until then the
+  parser only trusts a master switch it has seen ON while the engine ran (else falls back to
+  `GENERAL ENG FUEL VALVE`, else cause `undetermined`).
