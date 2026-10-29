@@ -145,6 +145,15 @@ fenix_apu_master                  L:S_OH_ELEC_APU_MASTER (Fenix APU master switc
 fenix_apu_avail_light             L:I_OH_ELEC_APU_START_U (Fenix APU START "AVAIL" light)
 fenix_apu_on_light                L:I_OH_ELEC_APU_START_L (Fenix APU START "ON" light)
 fenix_apu_bleed                   L:S_OH_PNEUMATIC_APU_BLEED (Fenix APU bleed switch)
+
+Added 29 Oct 2026 - engine shutdown vs failure in flight (docs/event_rules.md, rule version 3.3)
+eng_fuel_valve_1..4               GENERAL ENG FUEL VALVE:n (fuel to the engine open)
+eng_on_fire_1..4                  ENG ON FIRE:n
+eng_failed_1..4                   ENG FAILED:n (sim failure)
+fenix_eng_master_1..2             L:S_ENG_MASTER_n (Fenix engine master switch; to be confirmed)
+fenix_eng_fire_light_1..2         L:I_ENG_FIRE_n (Fenix FIRE light on the master panel; to be confirmed)
+Fuel valves, fire flags and the Fenix master switches also trigger an immediate sample.
+
 Fenix parking brake, APU master/AVAIL/bleed, A/THR and APPR were verified on the 27 Oct 2026 flight.
 Logs before 28 Oct 2026 had the two APU START lights swapped, as fenix_apu_start_on (= AVAIL)
 and fenix_apu_avail (= ON). The snapshot also reads the Fenix parking brake and APU state.

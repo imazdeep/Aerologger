@@ -82,6 +82,18 @@ DIVERSION	Essential	Detected (needs the SimBrief plan)
 EXCESSIVE_BANK_STARTED	Non Essential	Detected
 EXCESSIVE_BANK_ENDED	Non Essential	Detected
 LANDING_GEAR_DAMAGED	Non Essential	Detected
+ENGINE_1_FAILURE	Essential	Detected (in flight: fire, sim failure, fuel exhaustion or flameout)
+ENGINE_2_FAILURE	Essential	Detected
+ENGINE_3_FAILURE	Essential	Detected (only aircraft with 3+ engines)
+ENGINE_4_FAILURE	Essential	Detected (only aircraft with 4 engines)
+ENGINE_1_SHUTDOWN_IN_FLIGHT	Essential	Detected (crew shutdown, or cause undetermined without a master switch signal)
+ENGINE_2_SHUTDOWN_IN_FLIGHT	Essential	Detected
+ENGINE_3_SHUTDOWN_IN_FLIGHT	Essential	Detected (only aircraft with 3+ engines)
+ENGINE_4_SHUTDOWN_IN_FLIGHT	Essential	Detected (only aircraft with 4 engines)
+ENGINE_1_RELIGHT	Non Essential	Detected
+ENGINE_2_RELIGHT	Non Essential	Detected
+ENGINE_3_RELIGHT	Non Essential	Detected (only aircraft with 3+ engines)
+ENGINE_4_RELIGHT	Non Essential	Detected (only aircraft with 4 engines)
 SIM_PAUSED	Essential	Detected
 SIM_RESUMED	Essential	Detected
 SLEW_MODE_STARTED	Non Essential	Detected

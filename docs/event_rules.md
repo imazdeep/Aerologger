@@ -1,6 +1,22 @@
 # Event rules
 
-**Rule version 3.2** — implemented by `scripts/parse_events.py` (`RULE_VERSION`). The parser reads the raw flight log (`flight_log_<start>.csv`) and its `flight_log_<start>.snapshot.json`, not the processed CSV, because the rules need values the processed CSV leaves out.
+**Rule version 3.3** — implemented by `scripts/parse_events.py` (`RULE_VERSION`). The parser reads the raw flight log (`flight_log_<start>.csv`) and its `flight_log_<start>.snapshot.json`, not the processed CSV, because the rules need values the processed CSV leaves out.
+
+## Rule version 3.3 — engine shutdown or engine failure in flight
+
+An engine that stops in the air is no longer recorded like a normal shutdown at the stand.
+
+| Item | Rule |
+| --- | --- |
+| On the ground | Unchanged: `ENGINE_n_SHUTDOWN` (stand, single-engine taxi, after landing). |
+| In the air | The combustion flag goes off for 2 s with SIM ON GROUND false. Then, in this order: a fire on that engine in the **120 s** before → `ENGINE_n_FAILURE` cause `fire`; the sim's `ENG FAILED` flag (5 s before) → `FAILURE`, `simulated_failure`; fuel on board below **50 kg** → `FAILURE`, `fuel_exhaustion`; engine master switch / fuel valve **off** when it stopped → `ENGINE_n_SHUTDOWN_IN_FLIGHT`, `crew_shutdown`; still **on** → `FAILURE`, `flameout`; no trusted switch signal → `SHUTDOWN_IN_FLIGHT`, `undetermined`. |
+| Fuel control signal | Fenix: engine master switch `L:S_ENG_MASTER_n` (not yet confirmed in the sim); other aircraft and fallback: `GENERAL ENG FUEL VALVE:n`. A signal is only **trusted for an engine once it has read ON while that engine was running** - an L-var the aircraft doesn't have reads 0 all the time and would otherwise turn every flameout into a crew shutdown. |
+| Fire signal | `ENG ON FIRE:n`; Fenix also `L:I_ENG_FIRE_n` (the FIRE light on the engine master panel; not yet confirmed). |
+| Relight | An engine that starts while airborne is `ENGINE_n_RELIGHT` (not `ENGINE_n_START`), with the time since it stopped. |
+| Alerts | `ENGINE_n_FAILURE` and `ENGINE_n_SHUTDOWN_IN_FLIGHT` are in the flight summary's `alerts`. |
+| Older logs | No master / fire columns: an in-flight stop is `SHUTDOWN_IN_FLIGHT`, cause `undetermined`, unless the fuel on board explains it. The report says so. |
+
+Tested on copies of the 27 Oct log with the engine columns edited in cruise: master off + relight → `SHUTDOWN_IN_FLIGHT` (`crew_shutdown`) + `RELIGHT`; master still on → `FAILURE` (`flameout`); fire then master off → `FAILURE` (`fire`); master L-var always 0 → not trusted → `undetermined`. The real 26 and 27 Oct logs give exactly the same events as with 3.2.
 
 ## Rule version 3.2 — refuelling and defuelling
 
@@ -440,7 +456,7 @@ Formerly `CRUSING` (renamed in rule version 2.0).
 
 | Rule | Variable | Simulator source and unit | Source type | Access | Requirement |
 | --- | --- | --- | --- | --- | --- |
-| Engine 1 combustion flag becomes false. | `engine_1_running` | `ENG COMBUSTION:1`; Bool ([SDK](https://docs.flightsimulator.com/html/Programming_Tools/SimVars/Aircraft_SimVars/Aircraft_Engine_Variables.htm)) | Standard SimVar | SimConnect | Required |
+| Engine 1 combustion flag becomes false **on the ground** (in the air: `ENGINE_1_FAILURE` or `ENGINE_1_SHUTDOWN_IN_FLIGHT`). | `engine_1_running` | `ENG COMBUSTION:1`; Bool ([SDK](https://docs.flightsimulator.com/html/Programming_Tools/SimVars/Aircraft_SimVars/Aircraft_Engine_Variables.htm)) | Standard SimVar | SimConnect | Required |
 | Use only installed engines; Fenix A320 has engines 1 and 2. | `engine_count` | `NUMBER OF ENGINES`; number ([SDK](https://docs.flightsimulator.com/html/Programming_Tools/SimVars/Aircraft_SimVars/Aircraft_Engine_Variables.htm)) | Standard SimVar | SimConnect | Required |
 | **Event trigger** | — | Require a known opposite state, then the requested combustion state is observed for 2 seconds. Emit once; re-arm after the opposite state is confirmed. Initial readings are a baseline. | Event rule | Application | Required |
 
@@ -456,7 +472,7 @@ Formerly `CRUSING` (renamed in rule version 2.0).
 
 | Rule | Variable | Simulator source and unit | Source type | Access | Requirement |
 | --- | --- | --- | --- | --- | --- |
-| Engine 2 combustion flag becomes false. | `engine_2_running` | `ENG COMBUSTION:2`; Bool ([SDK](https://docs.flightsimulator.com/html/Programming_Tools/SimVars/Aircraft_SimVars/Aircraft_Engine_Variables.htm)) | Standard SimVar | SimConnect | Required |
+| Engine 2 combustion flag becomes false **on the ground** (in the air: `ENGINE_2_FAILURE` or `ENGINE_2_SHUTDOWN_IN_FLIGHT`). | `engine_2_running` | `ENG COMBUSTION:2`; Bool ([SDK](https://docs.flightsimulator.com/html/Programming_Tools/SimVars/Aircraft_SimVars/Aircraft_Engine_Variables.htm)) | Standard SimVar | SimConnect | Required |
 | Use only installed engines; Fenix A320 has engines 1 and 2. | `engine_count` | `NUMBER OF ENGINES`; number ([SDK](https://docs.flightsimulator.com/html/Programming_Tools/SimVars/Aircraft_SimVars/Aircraft_Engine_Variables.htm)) | Standard SimVar | SimConnect | Required |
 | **Event trigger** | — | Require a known opposite state, then the requested combustion state is observed for 2 seconds. Emit once; re-arm after the opposite state is confirmed. Initial readings are a baseline. | Event rule | Application | Required |
 
@@ -472,7 +488,7 @@ Formerly `CRUSING` (renamed in rule version 2.0).
 
 | Rule | Variable | Simulator source and unit | Source type | Access | Requirement |
 | --- | --- | --- | --- | --- | --- |
-| Engine 3 combustion flag becomes false. | `engine_3_running` | `ENG COMBUSTION:3`; Bool ([SDK](https://docs.flightsimulator.com/html/Programming_Tools/SimVars/Aircraft_SimVars/Aircraft_Engine_Variables.htm)) | Standard SimVar | SimConnect | Required |
+| Engine 3 combustion flag becomes false **on the ground** (in the air: `ENGINE_3_FAILURE` or `ENGINE_3_SHUTDOWN_IN_FLIGHT`). | `engine_3_running` | `ENG COMBUSTION:3`; Bool ([SDK](https://docs.flightsimulator.com/html/Programming_Tools/SimVars/Aircraft_SimVars/Aircraft_Engine_Variables.htm)) | Standard SimVar | SimConnect | Required |
 | Use only installed engines; Fenix A320 has engines 1 and 2. | `engine_count` | `NUMBER OF ENGINES`; number ([SDK](https://docs.flightsimulator.com/html/Programming_Tools/SimVars/Aircraft_SimVars/Aircraft_Engine_Variables.htm)) | Standard SimVar | SimConnect | Required |
 | **Event trigger** | — | Require a known opposite state, then the requested combustion state is observed for 2 seconds. Emit once; re-arm after the opposite state is confirmed. Initial readings are a baseline. Do not subscribe or emit when engine_count < 3. Not applicable to the two-engine Fenix A320. | Event rule | Application | Required |
 
@@ -488,7 +504,7 @@ Formerly `CRUSING` (renamed in rule version 2.0).
 
 | Rule | Variable | Simulator source and unit | Source type | Access | Requirement |
 | --- | --- | --- | --- | --- | --- |
-| Engine 4 combustion flag becomes false. | `engine_4_running` | `ENG COMBUSTION:4`; Bool ([SDK](https://docs.flightsimulator.com/html/Programming_Tools/SimVars/Aircraft_SimVars/Aircraft_Engine_Variables.htm)) | Standard SimVar | SimConnect | Required |
+| Engine 4 combustion flag becomes false **on the ground** (in the air: `ENGINE_4_FAILURE` or `ENGINE_4_SHUTDOWN_IN_FLIGHT`). | `engine_4_running` | `ENG COMBUSTION:4`; Bool ([SDK](https://docs.flightsimulator.com/html/Programming_Tools/SimVars/Aircraft_SimVars/Aircraft_Engine_Variables.htm)) | Standard SimVar | SimConnect | Required |
 | Use only installed engines; Fenix A320 has engines 1 and 2. | `engine_count` | `NUMBER OF ENGINES`; number ([SDK](https://docs.flightsimulator.com/html/Programming_Tools/SimVars/Aircraft_SimVars/Aircraft_Engine_Variables.htm)) | Standard SimVar | SimConnect | Required |
 | **Event trigger** | — | Require a known opposite state, then the requested combustion state is observed for 2 seconds. Emit once; re-arm after the opposite state is confirmed. Initial readings are a baseline. Do not subscribe or emit when engine_count < 4. Not applicable to the two-engine Fenix A320. | Event rule | Application | Required |
 
@@ -767,6 +783,30 @@ These events were in `eventslist.md` without a rule. Each follows the same basel
 | --- | --- | --- | --- | --- | --- |
 | Stall warning flag becomes false after STALL_WARNING_STARTED. | `stall_warning` | `STALL WARNING`; Bool | Standard SimVar | SimConnect | Required |
 | **Event trigger** | — | Off for 0.2 seconds after a confirmed stall warning. Details: `stall_warning_duration_s`. | Event rule | Application | Required |
+
+### `ENGINE_1_FAILURE` … `ENGINE_4_FAILURE` — Engine Failure
+
+| Rule | Variable | Simulator source and unit | Source type | Access | Requirement |
+| --- | --- | --- | --- | --- | --- |
+| Engine n combustion flag becomes false while airborne. | `eng_combustion_n`, `on_ground_state` | `ENG COMBUSTION:n`, `SIM ON GROUND`; Bool | Standard SimVar | SimConnect | Required |
+| Fire on that engine within 120 s before. | `eng_on_fire_n`; Fenix `fenix_eng_fire_light_n` | `ENG ON FIRE:n`; `L:I_ENG_FIRE_n` | Standard SimVar / Fenix L-var | SimConnect | Optional |
+| Sim failure flag within 5 s before. | `eng_failed_n` | `ENG FAILED:n`; Bool | Standard SimVar | SimConnect | Optional |
+| Fuel control still ON (flameout). | Fenix `fenix_eng_master_n`, else `eng_fuel_valve_n` | `L:S_ENG_MASTER_n`; `GENERAL ENG FUEL VALVE:n` | Fenix L-var / Standard SimVar | SimConnect | Optional (trusted once seen ON while the engine ran) |
+| **Event trigger** | — | Off for 2 s in the air and explained by fire, sim failure, fuel on board < 50 kg, or the fuel control still on. Details: `cause` (`fire`, `simulated_failure`, `fuel_exhaustion`, `flameout`), `fuel_control`, `fuel_control_signal`, `fire_signal`, `fuel_on_board_kg`, `other_engines_running`, `engine_observed_running_duration_s`. | Event rule | Application | Required |
+
+### `ENGINE_1_SHUTDOWN_IN_FLIGHT` … `ENGINE_4_SHUTDOWN_IN_FLIGHT` — Engine Shutdown In Flight
+
+| Rule | Variable | Simulator source and unit | Source type | Access | Requirement |
+| --- | --- | --- | --- | --- | --- |
+| Engine n combustion flag becomes false while airborne, with its fuel control OFF - or with no trusted fuel-control signal. | as for `ENGINE_n_FAILURE` | | | | |
+| **Event trigger** | — | Off for 2 s in the air, no fire / sim failure / fuel exhaustion. Details as for `ENGINE_n_FAILURE`; `cause` is `crew_shutdown` or `undetermined`. | Event rule | Application | Required |
+
+### `ENGINE_1_RELIGHT` … `ENGINE_4_RELIGHT` — Engine Relight
+
+| Rule | Variable | Simulator source and unit | Source type | Access | Requirement |
+| --- | --- | --- | --- | --- | --- |
+| Engine n combustion flag becomes true while airborne. | `eng_combustion_n`, `on_ground_state` | `ENG COMBUSTION:n`, `SIM ON GROUND`; Bool | Standard SimVar | SimConnect | Required |
+| **Event trigger** | — | On for 2 s in the air (replaces `ENGINE_n_START`). Details: `seconds_since_engine_stopped` (null if the stop wasn't recorded). | Event rule | Application | Required |
 
 ### `GPWS_WARNING` — GPWS Warning
 

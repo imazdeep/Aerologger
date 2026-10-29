@@ -181,7 +181,7 @@
 
 | # | Column | Type | Unit | Example | Source / rule |
 | --- | --- | --- | --- | --- | --- |
-| 86 | `alerts` | `text[]` | — | `{GO_AROUND}` | Every alert event ID that occurred, once each, in time order: `GO_AROUND`, `REJECTED_TAKEOFF`, `UNSTABLE_APPROACH`, `HARD_LANDING`, `OVERWEIGHT_TAKEOFF`, `OVERWEIGHT_LANDING`, `TAKEOFF_FUEL_BELOW_MINIMUM`, `LANDING_BELOW_FINAL_RESERVE`, `DIVERSION`, `OVERSPEED_STARTED`, `STALL_WARNING_STARTED`, `EXCESSIVE_BANK_STARTED`, `GPWS_WARNING`, `LANDING_GEAR_DAMAGED`. Empty array = none. |
+| 86 | `alerts` | `text[]` | — | `{GO_AROUND}` | Every alert event ID that occurred, once each, in time order: `GO_AROUND`, `REJECTED_TAKEOFF`, `UNSTABLE_APPROACH`, `HARD_LANDING`, `OVERWEIGHT_TAKEOFF`, `OVERWEIGHT_LANDING`, `TAKEOFF_FUEL_BELOW_MINIMUM`, `LANDING_BELOW_FINAL_RESERVE`, `DIVERSION`, `OVERSPEED_STARTED`, `STALL_WARNING_STARTED`, `EXCESSIVE_BANK_STARTED`, `GPWS_WARNING`, `LANDING_GEAR_DAMAGED`, `ENGINE_n_FAILURE`, `ENGINE_n_SHUTDOWN_IN_FLIGHT` (n = 1-4). Empty array = none. |
 
 ## 12. Recording and data quality
 

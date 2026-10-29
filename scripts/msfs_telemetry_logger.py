@@ -224,6 +224,10 @@ def engine(i):
         num(f"ENG OIL TEMPERATURE:{i}", f"engine_{i}_oil_temp_c", "celsius"),
         num(f"ENG COMBUSTION:{i}", f"eng_combustion_{i}", "bool"),
         num(f"TURB ENG REVERSE NOZZLE PERCENT:{i}", f"turb_eng_reverse_nozzle_percent_{i}", "percent"),
+        # Tell an engine shutdown from a failure: fuel cut off by the crew, fire, sim failure.
+        num(f"GENERAL ENG FUEL VALVE:{i}", f"eng_fuel_valve_{i}", "bool"),
+        num(f"ENG ON FIRE:{i}", f"eng_on_fire_{i}", "bool"),
+        num(f"ENG FAILED:{i}", f"eng_failed_{i}", "bool"),
     ]
 
 
@@ -306,6 +310,14 @@ TELEMETRY_GROUPS = [
         num("L:I_OH_ELEC_APU_START_U", "fenix_apu_avail_light", "number"),
         num("L:I_OH_ELEC_APU_START_L", "fenix_apu_on_light", "number"),
         num("L:S_OH_PNEUMATIC_APU_BLEED", "fenix_apu_bleed", "number"),
+        # Fenix engine master switches (fuel on/off) and the FIRE lights beside them; the
+        # Fenix may not drive the standard fuel valve / fire SimVars. Names still to be
+        # confirmed in the sim - the event parser only trusts a master switch it has seen
+        # ON while that engine ran.
+        num("L:S_ENG_MASTER_1", "fenix_eng_master_1", "number"),
+        num("L:S_ENG_MASTER_2", "fenix_eng_master_2", "number"),
+        num("L:I_ENG_FIRE_1", "fenix_eng_fire_light_1", "number"),
+        num("L:I_ENG_FIRE_2", "fenix_eng_fire_light_2", "number"),
     ]),
     ("Fuel & weight", [
         num("TOTAL WEIGHT", "aircraft_gross_weight_kg", "kilograms"),
@@ -604,6 +616,10 @@ SWITCH_LAYOUT = DataLayout([
     num("L:S_MIP_PARKING_BRAKE", "fenix_parking_brake", "number"),
     num("PUSHBACK ATTACHED", "pushback_attached", "bool"),
     *[num(f"ENG COMBUSTION:{i}", f"eng_combustion_{i}", "bool") for i in range(1, 5)],
+    *[num(f"GENERAL ENG FUEL VALVE:{i}", f"eng_fuel_valve_{i}", "bool") for i in range(1, 5)],
+    *[num(f"ENG ON FIRE:{i}", f"eng_on_fire_{i}", "bool") for i in range(1, 5)],
+    num("L:S_ENG_MASTER_1", "fenix_eng_master_1", "number"),
+    num("L:S_ENG_MASTER_2", "fenix_eng_master_2", "number"),
     num("L:S_OH_ELEC_APU_MASTER", "fenix_apu_master", "number"),
     num("L:I_OH_ELEC_APU_START_U", "fenix_apu_avail_light", "number"),
     num("L:S_OH_PNEUMATIC_APU_BLEED", "fenix_apu_bleed", "number"),

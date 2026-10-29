@@ -58,7 +58,8 @@ FT_TO_NM = 1 / 6076.12
 ALERT_EVENTS = ["GO_AROUND", "REJECTED_TAKEOFF", "UNSTABLE_APPROACH", "HARD_LANDING", "OVERWEIGHT_TAKEOFF",
                 "OVERWEIGHT_LANDING", "TAKEOFF_FUEL_BELOW_MINIMUM", "LANDING_BELOW_FINAL_RESERVE", "DIVERSION",
                 "OVERSPEED_STARTED", "STALL_WARNING_STARTED", "EXCESSIVE_BANK_STARTED", "GPWS_WARNING",
-                "LANDING_GEAR_DAMAGED"]
+                "LANDING_GEAR_DAMAGED",
+                *[f"ENGINE_{i}_{kind}" for kind in ("FAILURE", "SHUTDOWN_IN_FLIGHT") for i in range(1, 5)]]
 
 # The table's columns, in order (docs/flight_summary_supabase.md; uploaded_at is set by Supabase).
 COLUMNS = [

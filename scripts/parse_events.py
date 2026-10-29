@@ -55,7 +55,7 @@ OUTPUT_DIRECTORY = LOG_DIRECTORY / "processed"  # ...and their events go here
 FLIGHTS_DIRECTORY = Path.home() / "Documents" / "Aerologger"
 FLIGHT_LOG_SUFFIX = "_flightlog.csv"
 
-RULE_VERSION = "3.2"                 # docs/event_rules.md "Rule version"
+RULE_VERSION = "3.3"                 # docs/event_rules.md "Rule version"
 SCHEMA_VERSION = "events-csv-1.0"    # docs/eventscsv_schema.md "Proposed CSV header"
 
 RAW_LOG_PATTERN = "flight_log_*.csv"
@@ -147,6 +147,9 @@ EVENTS = [
     ("STALL_WARNING_ENDED", "Stall Warning Ended"),
     ("EXCESSIVE_BANK_STARTED", "Excessive Bank Started"),
     ("EXCESSIVE_BANK_ENDED", "Excessive Bank Ended"),
+    *[(f"ENGINE_{i}_FAILURE", f"Engine {i} Failure") for i in range(1, 5)],
+    *[(f"ENGINE_{i}_SHUTDOWN_IN_FLIGHT", f"Engine {i} Shutdown In Flight") for i in range(1, 5)],
+    *[(f"ENGINE_{i}_RELIGHT", f"Engine {i} Relight") for i in range(1, 5)],
     ("GPWS_WARNING", "GPWS Warning"),
     ("TCAS_TA", "TCAS Traffic Advisory"), ("TCAS_RA", "TCAS Resolution Advisory"),
     ("LANDING_GEAR_DAMAGED", "Landing Gear Damaged"),
@@ -266,6 +269,11 @@ TRANSFER_END_S = 30.0                # no further change for this long = finishe
 INSTANT_TRANSFER_S = 2.0             # the whole change within this = instant
 RUNWAY_ELEVATION_WINDOW_S = 5.0      # runway elevation: ground samples this close to liftoff/touchdown
 APU_RUNNING_PCT, APU_OFF_PCT = 95.0, 1.0
+# An engine that stops in the air (rule version 3.3): a fire or the sim's failure flag in
+# this window before it stopped makes it a failure; so does fuel on board below the limit.
+ENGINE_FIRE_LOOKBACK_S = 120.0
+ENGINE_FAILED_LOOKBACK_S = 5.0
+FUEL_EXHAUSTION_KG = 50.0
 REVERSER_DEPLOYED_PCT, REVERSER_STOWED_PCT = 2.0, 0.1
 SPOILER_DEPLOYED_PCT, SPOILER_RETRACTED_PCT = 2.0, 0.1
 
@@ -353,6 +361,10 @@ NUMERIC_COLUMNS = (
     *[f"engine_{i}_n1_pct" for i in range(1, 5)],
     *[f"engine_{i}_fuel_flow_kg_h" for i in range(1, 5)],
     *[f"turb_eng_reverse_nozzle_percent_{i}" for i in range(1, 5)],
+    *[f"eng_fuel_valve_{i}" for i in range(1, 5)],
+    *[f"eng_on_fire_{i}" for i in range(1, 5)],
+    *[f"eng_failed_{i}" for i in range(1, 5)],
+    "fenix_eng_master_1", "fenix_eng_master_2", "fenix_eng_fire_light_1", "fenix_eng_fire_light_2",
     "light_beacon", "light_nav", "brake_parking_position", "fenix_parking_brake",
     "gear_handle_position", "flaps_handle_index_index", "flap_lever_detent",
     "flaps_num_handle_positions", "spoilers_armed", "spoilers_left_position",
@@ -721,6 +733,31 @@ def standard_flaps(s):
     return None if detents is None else detents.get(int(round(s.flaps_handle_index_index)))
 
 
+def engine_stop_sources(header, is_fenix):
+    """What tells an in-flight engine stop apart: column templates ("{i}" = engine number).
+
+    engine_fuel_control: the engine master switch (Fenix) or fuel valve, in order of
+    preference. A template is only trusted for an engine once it has read ON while that
+    engine was running - an L-var the aircraft doesn't have reads 0 all the time, and
+    must not turn every flameout into a crew shutdown.
+    """
+    def present(templates):
+        return [t for t in templates if t.format(i=1) in header]
+
+    control = present((["fenix_eng_master_{i}"] if is_fenix else []) + ["eng_fuel_valve_{i}"])
+    fire = present(["eng_on_fire_{i}"] + (["fenix_eng_fire_light_{i}"] if is_fenix else []))
+    failed = present(["eng_failed_{i}"])
+    return {
+        "engine_fuel_control": (control or None, ", ".join(control) + " (trusted per engine once seen ON "
+                                "while it ran)" if control else "unknown - this log has no engine master "
+                                "switch or fuel valve: an in-flight engine stop can't be told apart "
+                                "(shutdown vs failure)"),
+        "engine_fire": (fire or None, ", ".join(fire) if fire else "unknown - this log has no engine fire state"),
+        "engine_failed": (failed or None, ", ".join(failed) if failed
+                          else "unknown - this log has no ENG FAILED state"),
+    }
+
+
 def build_sources(header, is_fenix):
     """{signal: (reader or None, description)} for this aircraft and log."""
     def fenix_or_unknown(column, what, note="verified 2026-10-27"):
@@ -764,6 +801,7 @@ def build_sources(header, is_fenix):
             "flaps": (standard_flaps, "flaps_handle_index_index + flaps_num_handle_positions"),
         }
     sources["gpws"] = (column_flag("gpws_warning"), "gpws_warning (validate on your aircraft)")
+    sources.update(engine_stop_sources(header, is_fenix))
     sources["runway"] = ((column_flag("on_any_runway"), "on_any_runway (ON ANY RUNWAY)")
                          if "on_any_runway" in header
                          else (None, "unknown - this log has no on_any_runway; landing roll ends at taxi speed"))
@@ -1038,6 +1076,8 @@ class FlightEventDetector:
         self.events = []
         self.methods = {}          # measurement methods for the processing report
         self.first_engine_start = None   # first ENGINE_n_START of the current flight cycle
+        self.fuel_control_trusted = {i: [] for i in range(1, 5)}   # templates seen ON while running
+        self.engine_stopped_at = {}      # engine -> onset of its last in-flight stop (for relights)
         self._setup_state_changes()
         self._reset_cycle()
         self._reset_leg_flags()
@@ -1127,16 +1167,17 @@ class FlightEventDetector:
         return read
 
     def _update_state_changes(self, i, s):
+        self._learn_fuel_controls(s)
         for (name, reader, _, clock, on_event, off_event, off_key), change in self.state_changes:
             now = self.op_time(i) if clock == "op" else self.pc_time(i)
             result = change.update(reader(s), i, now)
             if result is None:
                 continue
             value, onset, previous_since = result
-            if value:
+            if name.startswith("engine_"):
+                self._engine_change(int(name[-1]), value, onset, previous_since, i)
+            elif value:
                 self.emit(on_event, onset, self._on_details(name, self.samples[onset]))
-                if name.startswith("engine_") and self.first_engine_start is None:
-                    self.first_engine_start = onset
             elif off_event:
                 details = {}
                 if off_key:
@@ -1154,6 +1195,90 @@ class FlightEventDetector:
             previous = self.samples[result[1] - 1].sim_rate if result[1] > 0 else None
             self.emit("SIM_RATE_CHANGED", result[1],
                       {"sim_rate": result[0], "previous_sim_rate": previous})
+
+    # ---- engines: start / shutdown, and what an in-flight stop was ----------
+
+    def _learn_fuel_controls(self, s):
+        templates = self.sources["engine_fuel_control"][0]
+        if not templates:
+            return
+        for n in installed(s):
+            if flag(getattr(s, f"eng_combustion_{n}")):
+                for t in templates:
+                    if t not in self.fuel_control_trusted[n] and flag(getattr(s, t.format(i=n))):
+                        self.fuel_control_trusted[n].append(t)
+
+    def _any_flag(self, templates, n, first, last):
+        """The first column (template for engine n) that reads ON in samples first..last."""
+        for t in templates or []:
+            column = t.format(i=n)
+            if any(flag(getattr(self.samples[k], column)) for k in range(first, last + 1)):
+                return column
+        return None
+
+    def _back_to(self, onset, seconds):
+        """The earliest sample index within `seconds` (operational time) before onset."""
+        k = onset
+        while k > 0 and self.tl.seconds(k - 1, onset) is not None and self.tl.seconds(k - 1, onset) <= seconds:
+            k -= 1
+        return k
+
+    def _engine_change(self, n, running, onset, previous_since, now_index):
+        s = self.samples[onset]
+        airborne = s.on_ground is False
+        if running:
+            if airborne:
+                stopped = self.engine_stopped_at.pop(n, None)
+                self.emit(f"ENGINE_{n}_RELIGHT", onset, {
+                    "seconds_since_engine_stopped": self.op_seconds(stopped, onset) if stopped is not None
+                    else None})
+            else:
+                self.emit(f"ENGINE_{n}_START", onset)
+            if self.first_engine_start is None:
+                self.first_engine_start = onset
+            return
+        details = {"engine_observed_running_duration_s": self.op_seconds(previous_since, onset)}
+        if not airborne:
+            self.emit(f"ENGINE_{n}_SHUTDOWN", onset, details)
+            return
+        self.engine_stopped_at[n] = onset
+        event_id, more = self._classify_engine_stop(n, onset, now_index)
+        details.update(more)
+        self.emit(event_id, onset, details)
+
+    def _classify_engine_stop(self, n, onset, now_index):
+        """(event id, details) for engine n stopping in the air (docs/event_rules.md 3.3)."""
+        s, last = self.samples[onset], self.samples[now_index]
+        fire = self._any_flag(self.sources["engine_fire"][0], n,
+                              self._back_to(onset, ENGINE_FIRE_LOOKBACK_S), now_index)
+        failed = self._any_flag(self.sources["engine_failed"][0], n,
+                                self._back_to(onset, ENGINE_FAILED_LOOKBACK_S), now_index)
+        trusted = self.fuel_control_trusted[n]
+        if trusted:
+            column = trusted[0].format(i=n)
+            cut = any(flag(getattr(self.samples[k], column)) is False for k in range(onset, now_index + 1))
+            fuel_control, signal = ("cut_off" if cut else "on"), column
+        else:
+            fuel_control, signal = "unknown", "none"
+        fob = s.fuel_total_kg
+        if fire:
+            cause = "fire"
+        elif failed:
+            cause = "simulated_failure"
+        elif fob is not None and fob < FUEL_EXHAUSTION_KG:
+            cause = "fuel_exhaustion"
+        elif fuel_control == "cut_off":
+            cause = "crew_shutdown"
+        elif fuel_control == "on":
+            cause = "flameout"
+        else:
+            cause = "undetermined"
+        others = sum(1 for k in installed(last) if k != n and flag(getattr(last, f"eng_combustion_{k}")))
+        details = {"cause": cause, "fuel_control": fuel_control, "fuel_control_signal": signal,
+                   "fire_signal": fire or "none", "fuel_on_board_kg": half_up(fob),
+                   "other_engines_running": others}
+        kind = "SHUTDOWN_IN_FLIGHT" if cause in ("crew_shutdown", "undetermined") else "FAILURE"
+        return f"ENGINE_{n}_{kind}", details
 
     # ---- the flight sequence ------------------------------------------------
 
@@ -2482,6 +2607,10 @@ def process(log_path):
     if sources["autothrust"][0] is not None and "Fenix" not in sources["autothrust"][1]:
         report["unsupported_events"]["AUTOTHRUST_DISENGAGED"] = (
             "generic AUTOTHROTTLE ACTIVE can't distinguish 'off' from 'armed'")
+    if sources["engine_fuel_control"][0] is None:
+        report["notes"].append("No engine master switch / fuel valve in this log: an engine that stops in "
+                               "flight is recorded as ENGINE_n_SHUTDOWN_IN_FLIGHT with cause "
+                               "'undetermined' unless a fire, sim failure or empty tanks explain it.")
     if sources["parking_brake"][0] is None:
         report["notes"].append("Parking brake unknown: pushback/taxi/park rules skip the brake "
                                "condition, and TAXI_IN_ENDED is placed at the start of the final stop.")
@@ -2512,6 +2641,15 @@ def process(log_path):
         "ground_runs_ft": [{"takeoff_elevation": dep, "landing_elevation": arr}
                            for dep, arr in runway_elevations
                            if dep is not None or arr is not None][:10],
+    }
+    methods["engine_stop_in_flight"] = {
+        "airborne": "the engine's combustion flag goes off for 2 s with SIM ON GROUND false; on the "
+                    "ground it stays ENGINE_n_SHUTDOWN",
+        "failure": f"fire (within {ENGINE_FIRE_LOOKBACK_S:.0f} s before), the sim's ENG FAILED flag, fuel on "
+                   f"board below {FUEL_EXHAUSTION_KG:.0f} kg, or the fuel control still ON (flameout)",
+        "shutdown_in_flight": "the engine master switch / fuel valve was OFF when it stopped (crew "
+                              "shutdown), or no trusted fuel-control signal (cause undetermined)",
+        "relight": "the engine starts again while airborne",
     }
     report["measurement_methods"] = methods
     report["fuel_transfers"] = [

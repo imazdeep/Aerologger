@@ -48,7 +48,7 @@ Every column below is mandatory in every exported event row and must be populate
 
 ### Implementation
 
-`scripts/parse_events.py` writes this schema (`SCHEMA_VERSION = "events-csv-1.0"`, `RULE_VERSION = "3.2"`) to the flight's `processed/<key>_events.csv` (`dummy_data/processed/<log name>_events.csv` for the older logs), plus `<log name>_events_report.json` — the processing report holding the schema and rule versions, the source-log SHA-256, which variable answered each signal, incomplete events (ID, onset, missing fields), unsupported events, touchdown-rate methods and data-gap counts. `export_complete` is `false` whenever an incomplete event exists.
+`scripts/parse_events.py` writes this schema (`SCHEMA_VERSION = "events-csv-1.0"`, `RULE_VERSION = "3.3"`) to the flight's `processed/<key>_events.csv` (`dummy_data/processed/<log name>_events.csv` for the older logs), plus `<log name>_events_report.json` — the processing report holding the schema and rule versions, the source-log SHA-256, which variable answered each signal, incomplete events (ID, onset, missing fields), unsupported events, touchdown-rate methods and data-gap counts. `export_complete` is `false` whenever an incomplete event exists.
 
 * `flight_id` is the logger's `flight_uuid` from the snapshot file. Logs recorded before the logger wrote one get a UUIDv5 derived from the log file name; the report says so.
 * `event_record_id` is UUIDv5(`flight_id | event_id | onset sample index | discriminator`), so re-processing the same log with the same rules reproduces the same IDs.
@@ -186,6 +186,9 @@ The table below covers all current events. `{}` is an intentional empty JSON obj
 | `STALL_WARNING_ENDED` | `stall_warning_duration_s` | Duration of the matched stall-warning episode. |
 | `LOC_CAPTURED` | `{}` | The event name and main columns already provide the useful information. |
 | `APPROACH_MODE_ACTIVE` | `{}` | The event name and main columns already provide the useful information. |
+| `ENGINE_n_FAILURE` | `cause`; `fuel_control`; `fuel_control_signal`; `fire_signal`; `fuel_on_board_kg`; `other_engines_running`; `engine_observed_running_duration_s` | In-flight stop explained by `fire`, `simulated_failure`, `fuel_exhaustion` or `flameout` (fuel control still on). `fuel_control`: `on` / `cut_off` / `unknown`; `fuel_control_signal` / `fire_signal`: the column that answered, or `none`. |
+| `ENGINE_n_SHUTDOWN_IN_FLIGHT` | `cause`; `fuel_control`; `fuel_control_signal`; `fire_signal`; `fuel_on_board_kg`; `other_engines_running`; `engine_observed_running_duration_s` | In-flight stop with the fuel control off (`crew_shutdown`) or no trusted signal (`undetermined`). |
+| `ENGINE_n_RELIGHT` | `seconds_since_engine_stopped` | Engine started while airborne; null if its stop wasn't recorded. |
 | `GPWS_WARNING` | `{}` | The event name and main columns already provide the useful information. |
 | `TCAS_TA` / `TCAS_RA` | — | Not emitted: MSFS 2020 exposes no TCAS state. Listed as unsupported in the processing report. |
 | `SIM_RATE_CHANGED` | `sim_rate`; `previous_sim_rate` | The new and previous simulation rate. |

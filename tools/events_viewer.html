@@ -345,6 +345,10 @@ const SEVERITY = {
   EXCESSIVE_BANK_STARTED: "warning", TCAS_TA: "warning",
   OVERSPEED_ENDED: "ended", STALL_WARNING_ENDED: "ended", EXCESSIVE_BANK_ENDED: "ended",
 };
+for (let i = 1; i <= 4; i++) {
+  SEVERITY[`ENGINE_${i}_FAILURE`] = "critical";
+  SEVERITY[`ENGINE_${i}_SHUTDOWN_IN_FLIGHT`] = "warning";
+}
 function categoryOf(id) {
   if (SEVERITY[id]) return "alert";
   if (MILESTONES.has(id)) return "milestone";
