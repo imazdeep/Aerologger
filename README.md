@@ -3,10 +3,28 @@
 Records live telemetry from Microsoft Flight Simulator 2020 to CSV through SimConnect.
 The sampling rate changes with the phase of flight.
 
+## Project layout
+```
+Aerologger_Python\
+  Start_Logger.cmd, Stop_Logger.cmd     start / stop the logger
+  supabase_settings.json                Supabase URL + secret key (not in git)
+  requirements.txt
+  scripts\
+    msfs_telemetry_logger.py            the logger
+    process_telemetry.py                raw log -> cleaned telemetry CSV
+    parse_events.py                     raw log -> flight events CSV + report
+    flight_summary.py                   flight -> summary row, uploaded to Supabase
+  tools\events_viewer.html              open an events CSV in the browser
+  docs\                                 telemetry list, event rules and schema, Supabase summary spec
+  StreamDeckPlugin\                     Stream Deck start/stop + status keys
+  dummy_data\                           earlier test flights (old layout) and their outputs - not in git
+  control\                              runtime lock/stop files (not in git)
+```
+
 ## One-time setup
 1. Install **64-bit** Python 3.8 or newer (tick "Add Python to PATH").
 2. `pip install -r requirements.txt` (this installs the `SimConnect` package for its bundled `SimConnect.dll`).
-3. In `msfs_telemetry_logger.py`, check `LOG_DIRECTORY` (where flights are saved, currently
+3. In `scripts\msfs_telemetry_logger.py`, check `LOG_DIRECTORY` (where flights are saved, currently
    `Documents\Aerologger`) and `SIMBRIEF_USER_ID` (your SimBrief pilot ID).
 
 ## Use
@@ -49,12 +67,12 @@ extra sample straight away, so those moments are recorded to the frame, not at t
 `telemetry_logger.log` (same folder) keeps the full technical detail.
 
 ## Flight summary on Supabase
-After the events, the logger runs `flight_summary.py`: it builds one row per flight (92 actual
+After the events, the logger runs `scripts\flight_summary.py`: it builds one row per flight (92 actual
 values - times, weights, fuel, cruise, takeoff, approach, landing, alerts; see
 `docs/flight_summary_supabase.md`), saves it as `analysis\<key>_analysis.csv` and upserts it to the
 `flight_summary` table of the Supabase project **Aerologger**. Put the project's secret key in
-`supabase_settings.json` (next to the script, never committed). Without a key or internet the
-flight is marked pending and uploaded on the next run (`python flight_summary.py --retry`).
+`supabase_settings.json` (project folder, never committed). Without a key or internet the
+flight is marked pending and uploaded on the next run (`python scripts\flight_summary.py --retry`).
 
 ## Where flights are saved
 ```
@@ -70,7 +88,8 @@ Documents\Aerologger\
       analysis\   BAW9738_281020261720z_flightplan.xml    full SimBrief plan
 ```
 Two flights started in the same minute get `-2`, `-3`… on the folder name. Flights recorded before
-this layout stay in the project folder (`flight_log_*.csv`); both processors still handle them.
+this layout are kept as test data in `dummy_data\` (`flight_log_*.csv`); the processors still handle
+them and write their output to `dummy_data\processed` and `dummy_data\analysis`.
 
 ## Sampling modes
 | Mode | Rate |
@@ -121,11 +140,11 @@ ended, and any connection losses). If the sim crashes, the logger keeps the reco
 
 ## Flight events
 The event parser writes `<flight>_events.csv` — one row per event (liftoff, top of climb, touchdown,
-engine starts, flaps…) in the Supabase-ready format of `Events/docs/eventscsv_schema.md` — plus
+engine starts, flaps…) in the Supabase-ready format of `docs/eventscsv_schema.md` — plus
 `<flight>_events_report.json` listing data sources, incomplete and unsupported events, into the
-flight's `processed` folder. Detection rules are in `Events/docs/event_rules.md`. To re-run by hand:
-`python Events/parse_events.py <flightlog.csv>` and `python process_telemetry.py <flightlog.csv>`
-(no argument = every flight). `Events/events_viewer.html` shows an events CSV visually.
+flight's `processed` folder. Detection rules are in `docs/event_rules.md`. To re-run by hand:
+`python scripts\parse_events.py <flightlog.csv>` and `python scripts\process_telemetry.py <flightlog.csv>`
+(no argument = every flight). `tools\events_viewer.html` shows an events CSV visually.
 
 The logger window only shows the key moments (connected, `Logging....!`, saved). Full details,
 including every phase change, are in `telemetry_logger.log`.

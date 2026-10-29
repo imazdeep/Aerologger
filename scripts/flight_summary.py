@@ -7,7 +7,7 @@ from a finished flight, writes it to the flight's analysis folder, and posts it
 to Supabase (table public.flight_summary).
 
 Inputs (all local): the raw flight log, its snapshot, and the events written by
-Events/parse_events.py (parsed here first if they don't exist yet).
+parse_events.py (parsed here first if they don't exist yet).
 
 Outputs:
   * <flight>\\analysis\\<key>_analysis.csv   - the row (same columns as the table)
@@ -19,11 +19,11 @@ this script runs.
 
 How to use it
 -------------
-    python flight_summary.py <flightlog.csv>          # build + upload one flight
-    python flight_summary.py --no-upload <log.csv>    # build only
-    python flight_summary.py --retry                  # upload every pending flight
+    python scripts/flight_summary.py <flightlog.csv>          # build + upload one flight
+    python scripts/flight_summary.py --no-upload <log.csv>    # build only
+    python scripts/flight_summary.py --retry                  # upload every pending flight
 
-Supabase access: supabase_settings.json next to this script (not in git) holds
+Supabase access: supabase_settings.json in the project folder (not in git) holds
 the project URL and its secret key. The logger runs this automatically after
 each flight. Only the Python standard library is used.
 """
@@ -40,15 +40,16 @@ import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
-SCRIPT_DIR = Path(__file__).resolve().parent
-sys.path.insert(0, str(SCRIPT_DIR / "Events"))
+SCRIPT_DIR = Path(__file__).resolve().parent          # <project>/scripts
+PROJECT_DIR = SCRIPT_DIR.parent
+sys.path.insert(0, str(SCRIPT_DIR))
 import parse_events as pe  # noqa: E402  (shares the event parser's loaders and measurements)
 
-SETTINGS_FILE = SCRIPT_DIR / "supabase_settings.json"
+SETTINGS_FILE = PROJECT_DIR / "supabase_settings.json"
 DEFAULT_SETTINGS = {"url": "https://fhbcyfbmryuwklivolhl.supabase.co", "secret_key": "",
                     "table": "flight_summary"}
 FLIGHTS_DIRECTORY = Path.home() / "Documents" / "Aerologger"   # LOG_DIRECTORY in the logger
-OLD_ANALYSIS_DIRECTORY = SCRIPT_DIR / "analysis"                 # for logs from before the flight folders
+OLD_ANALYSIS_DIRECTORY = PROJECT_DIR / "dummy_data" / "analysis"  # for the older logs kept as dummy data
 DEFAULT_FLIGHT_NUMBER = "NAV0000"
 PENDING_SUFFIX = "_upload_pending.txt"
 CONSISTENCY_TOLERANCE_KG = 5.0
@@ -536,9 +537,8 @@ def summarise(log_path, do_upload, settings):
     for problem in problems:
         print(f"  Check failed   {problem}")
     print(f"  Data complete  {row['data_complete']}")
-    if not do_upload:
-        pending_marker(csv_path).write_text("not uploaded (--no-upload)\n", encoding="utf-8")
-        print("  Upload         skipped (--no-upload) - marked pending")
+    if not do_upload:                      # build only - not queued for a later upload either
+        print("  Upload         skipped (--no-upload)")
         return True
     error = upload_csv(csv_path, settings)
     print(f"  Upload         {'uploaded to Supabase' if not error else 'PENDING - ' + error}")

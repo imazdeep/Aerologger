@@ -1,6 +1,6 @@
 List of Events to be Parsed from the Flight Logs (rule version 3.2)
 
-Status: Detected = implemented in Events/parse_events.py. Fenix: unsupported = the Fenix A320
+Status: Detected = implemented in scripts/parse_events.py. Fenix: unsupported = the Fenix A320
 doesn't report the needed state, so the event isn't emitted for it (see event_rules.md,
 "Data sources by aircraft"). Unsupported = no SimConnect source on any aircraft.
 

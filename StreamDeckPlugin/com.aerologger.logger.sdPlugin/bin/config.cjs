@@ -4,7 +4,7 @@
  *
  * Everything is detected automatically; config.json (next to manifest.json)
  * can override it:
- *   projectDir        folder containing msfs_telemetry_logger.py
+ *   projectDir        project folder (the one containing scripts/msfs_telemetry_logger.py)
  *                     (default: two folders above this plugin)
  *   python            command used to run the logger, e.g. "py -3"
  *                     (default: "py -3" if the Windows launcher exists, else "python")
@@ -15,7 +15,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { execFileSync } = require("node:child_process");
 
-const LOGGER_SCRIPT = "msfs_telemetry_logger.py";
+const LOGGER_SCRIPT = path.join("scripts", "msfs_telemetry_logger.py");
 const PLUGIN_DIR = path.resolve(__dirname, "..");
 
 function readUserConfig() {
@@ -88,7 +88,7 @@ function loadConfig() {
     projectDir,
     script: projectDir && path.join(projectDir, LOGGER_SCRIPT),
     startCmd: projectDir && path.join(projectDir, "Start_Logger.cmd"),
-    // Same files the logger and Stop_Logger.cmd use (they live next to the script).
+    // Same files the logger and Stop_Logger.cmd use (<project>/control).
     lockFile: projectDir && path.join(projectDir, "control", "logger.lock"),
     stopFile: projectDir && path.join(projectDir, "control", "STOP"),
     logDir,

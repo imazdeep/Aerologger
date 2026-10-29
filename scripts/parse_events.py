@@ -11,7 +11,7 @@ ready for upload to Supabase, following:
   * docs/eventscsv_schema.md   - the CSV columns, JSON details and validation
 
 Outputs - in the flight's processed folder (<key>_events.csv, <key>_events_report.json)
-for flights recorded in Documents/Aerologger, or in Events/output/ for older logs:
+for flights recorded in Documents/Aerologger, or in dummy_data/processed/ for older logs:
   * events CSV       - one row per event occurrence, every column filled
   * events report    - processing report: rule version, data sources,
                        incomplete events, unsupported events, methods
@@ -22,8 +22,8 @@ leaves out (beacon, engine combustion, reversers...).
 
 How to use it
 -------------
-    python Events/parse_events.py                     # every finished log (old and new folders)
-    python Events/parse_events.py flight_log_X.csv    # one or more specific logs
+    python scripts/parse_events.py                     # every finished log (old and new folders)
+    python scripts/parse_events.py flight_log_X.csv    # one or more specific logs
 
 Only the Python standard library is used.
 """
@@ -47,9 +47,9 @@ from pathlib import Path
 # SETTINGS
 # =============================================================================
 
-EVENTS_DIR = Path(__file__).resolve().parent
-LOG_DIRECTORY = EVENTS_DIR.parent              # older logs (flight_log_*.csv) live here...
-OUTPUT_DIRECTORY = EVENTS_DIR / "output"       # ...and their events go here
+PROJECT_DIR = Path(__file__).resolve().parent.parent
+LOG_DIRECTORY = PROJECT_DIR / "dummy_data"      # older logs (flight_log_*.csv) live here...
+OUTPUT_DIRECTORY = LOG_DIRECTORY / "processed"  # ...and their events go here
 # Flights recorded by the logger now (LOG_DIRECTORY in msfs_telemetry_logger.py):
 # <flight>\logs\<key>_flightlog.csv + <key>_snapshot.json -> <flight>\processed\<key>_events.csv
 FLIGHTS_DIRECTORY = Path.home() / "Documents" / "Aerologger"

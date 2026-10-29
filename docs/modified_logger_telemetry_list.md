@@ -133,7 +133,7 @@ FLAP DAMAGE BY SPEED
 left_brake_position
 right_brake_position
 
-Added for event detection (Events/docs/event_rules.md, rule version 2.0)
+Added for event detection (docs/event_rules.md, rule version 2.0)
 autopilot_master                  AUTOPILOT MASTER (AP1 on non-Fenix aircraft)
 autopilot_approach_active         AUTOPILOT APPROACH ACTIVE
 autopilot_approach_captured       AUTOPILOT APPROACH CAPTURED (localizer capture)

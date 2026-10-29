@@ -48,7 +48,7 @@ Every column below is mandatory in every exported event row and must be populate
 
 ### Implementation
 
-`Events/parse_events.py` writes this schema (`SCHEMA_VERSION = "events-csv-1.0"`, `RULE_VERSION = "3.2"`) to `Events/output/<log name>_events.csv`, plus `<log name>_events_report.json` — the processing report holding the schema and rule versions, the source-log SHA-256, which variable answered each signal, incomplete events (ID, onset, missing fields), unsupported events, touchdown-rate methods and data-gap counts. `export_complete` is `false` whenever an incomplete event exists.
+`scripts/parse_events.py` writes this schema (`SCHEMA_VERSION = "events-csv-1.0"`, `RULE_VERSION = "3.2"`) to the flight's `processed/<key>_events.csv` (`dummy_data/processed/<log name>_events.csv` for the older logs), plus `<log name>_events_report.json` — the processing report holding the schema and rule versions, the source-log SHA-256, which variable answered each signal, incomplete events (ID, onset, missing fields), unsupported events, touchdown-rate methods and data-gap counts. `export_complete` is `false` whenever an incomplete event exists.
 
 * `flight_id` is the logger's `flight_uuid` from the snapshot file. Logs recorded before the logger wrote one get a UUIDv5 derived from the log file name; the report says so.
 * `event_record_id` is UUIDv5(`flight_id | event_id | onset sample index | discriminator`), so re-processing the same log with the same rules reproduces the same IDs.

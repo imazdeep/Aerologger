@@ -243,7 +243,7 @@ body.dragging .drag-overlay { display: flex; }
       </svg>
       <div>
         <h1>Flight Events Viewer</h1>
-        <div class="file" id="fileName">Load an events CSV from Events/output</div>
+        <div class="file" id="fileName">Load an events CSV from a flight's processed folder</div>
       </div>
     </div>
     <input type="file" id="fileInput" accept=".csv,text/csv" hidden>
@@ -261,7 +261,7 @@ body.dragging .drag-overlay { display: flex; }
   <section id="empty" class="drop" aria-label="Load a file">
     <svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M8 13h8M8 17h5"/></svg>
     <h2>Drop an events CSV here</h2>
-    <p>Open a <code>*_events.csv</code> file written by <code>Events/parse_events.py</code> to see the flight profile, map, takeoff and landing analysis and every event.</p>
+    <p>Open a <code>*_events.csv</code> file written by <code>scripts/parse_events.py</code> to see the flight profile, map, takeoff and landing analysis and every event.</p>
     <button class="btn primary" id="openBtn2" type="button">Choose a file</button>
     <div class="hint">The file is read in your browser only - nothing is uploaded anywhere.</div>
   </section>
@@ -315,7 +315,7 @@ body.dragging .drag-overlay { display: flex; }
       </div>
       <aside class="card detail-panel" id="detail" aria-live="polite"></aside>
     </section>
-    <div class="footer">Rule definitions: Events/docs/event_rules.md · Columns and details: Events/docs/eventscsv_schema.md</div>
+    <div class="footer">Rule definitions: docs/event_rules.md · Columns and details: docs/eventscsv_schema.md</div>
   </main>
 </div>
 

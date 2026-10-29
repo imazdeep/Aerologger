@@ -1,6 +1,6 @@
 # Event rules
 
-**Rule version 3.2** — implemented by `Events/parse_events.py` (`RULE_VERSION`). The parser reads the raw flight log (`flight_log_<start>.csv`) and its `flight_log_<start>.snapshot.json`, not the processed CSV, because the rules need values the processed CSV leaves out.
+**Rule version 3.2** — implemented by `scripts/parse_events.py` (`RULE_VERSION`). The parser reads the raw flight log (`flight_log_<start>.csv`) and its `flight_log_<start>.snapshot.json`, not the processed CSV, because the rules need values the processed CSV leaves out.
 
 ## Rule version 3.2 — refuelling and defuelling
 

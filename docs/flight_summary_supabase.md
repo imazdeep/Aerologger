@@ -1,6 +1,6 @@
 # Flight summary — the one row per flight posted to Supabase
 
-**Status:** built - `flight_summary.py`; table `public.flight_summary` in the Supabase project
+**Status:** built - `scripts/flight_summary.py`; table `public.flight_summary` in the Supabase project
 **Aerologger** (`fhbcyfbmryuwklivolhl`, EU Central). Uploads need the project's secret key in
 `supabase_settings.json` (not in git).
 
@@ -454,7 +454,7 @@ alter table public.flight_summary enable row level security;
 
 - **Automatically** after every flight: the logger runs the telemetry processor, the event parser,
   then `flight_summary.py`, and notes the result in `logger_sessions.log`.
-- **By hand:** `python flight_summary.py <flightlog.csv>` (build + upload), `--no-upload` (build
+- **By hand:** `python scripts/flight_summary.py <flightlog.csv>` (build + upload), `--no-upload` (build
   only), `--retry` (upload every pending flight).
 - **Offline or no key:** the CSV is still written and the flight is marked pending
   (`<key>_upload_pending.txt` with the reason); every later run uploads pending flights first.

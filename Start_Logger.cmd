@@ -12,7 +12,7 @@ rem Prefer the Windows "py" launcher; fall back to plain "python".
 set "PYTHON=python"
 where py >nul 2>nul && set "PYTHON=py -3"
 
-%PYTHON% "%~dp0msfs_telemetry_logger.py"
+%PYTHON% "%~dp0scripts\msfs_telemetry_logger.py"
 
 echo.
 echo The logger has stopped. Press any key to close this window.

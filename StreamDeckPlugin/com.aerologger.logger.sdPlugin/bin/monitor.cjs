@@ -207,7 +207,7 @@ class LoggerMonitor {
   start() {
     const cfg = this.config;
     if (!cfg.projectDir || !fs.existsSync(cfg.script)) {
-      return { ok: false, message: "msfs_telemetry_logger.py not found - set projectDir in config.json" };
+      return { ok: false, message: "scripts/msfs_telemetry_logger.py not found - set projectDir in config.json" };
     }
     if (this.isRunning()) return { ok: false, message: "The logger is already running" };
     this.error = null;

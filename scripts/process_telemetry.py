@@ -37,12 +37,12 @@ What the processing does
 
 How to use it
 -------------
-    python process_telemetry.py                      # every finished log in LOG_DIRECTORY
-    python process_telemetry.py flight_log_X.csv     # one or more specific logs
-    python process_telemetry.py --with-units ...     # write "120 knots" instead of "120"
+    python scripts/process_telemetry.py                    # every finished log
+    python scripts/process_telemetry.py flight_log_X.csv   # one or more specific logs
+    python scripts/process_telemetry.py --with-units ...   # write "120 knots" instead of "120"
 
-Output goes to the `processed` folder next to the logs, named
-`<raw log name>_processed.csv`. Only the Python standard library is used.
+Output goes to the flight's `processed` folder (`<key>_telemetry.csv`); for the
+older logs in dummy_data, to dummy_data/processed (`<raw log name>_processed.csv`). Only the Python standard library is used.
 """
 
 import argparse
@@ -60,9 +60,10 @@ from pathlib import Path
 # SETTINGS
 # =============================================================================
 
-# Older logs (flight_log_*.csv) live next to this script; their processed files
-# go to the "processed" folder here.
-LOG_DIRECTORY = Path(__file__).resolve().parent
+# Older logs (flight_log_*.csv, kept as dummy data) live in <project>/dummy_data;
+# their processed files go to the "processed" folder there.
+PROJECT_DIR = Path(__file__).resolve().parent.parent
+LOG_DIRECTORY = PROJECT_DIR / "dummy_data"
 OUTPUT_DIRECTORY = LOG_DIRECTORY / "processed"
 
 # Flights recorded by the logger now (LOG_DIRECTORY in msfs_telemetry_logger.py):
@@ -71,7 +72,7 @@ FLIGHTS_DIRECTORY = Path.home() / "Documents" / "Aerologger"
 FLIGHT_LOG_SUFFIX = "_flightlog.csv"
 
 # The list of fields to output - columns, names and order all come from here.
-SPEC_FILE = LOG_DIRECTORY / "Revised Telemetry@Processed.csv"
+SPEC_FILE = PROJECT_DIR / "docs" / "Revised Telemetry@Processed.csv"
 
 # True: pitch, pitch rate and bank use the usual aviation convention (nose-up
 # and right bank positive). False: keep the MSFS signs as recorded.
@@ -504,7 +505,7 @@ def process_log(raw_path, spec, include_units):
 
 
 def find_raw_logs():
-    """Finished raw logs: older ones next to this script, and every flight's logs folder."""
+    """Finished raw logs: the older ones in dummy_data, and every flight's logs folder."""
     old = [p for p in LOG_DIRECTORY.glob(RAW_LOG_PATTERN)
            if not p.name.endswith(IN_PROGRESS_SUFFIX) and not p.name.endswith(PROCESSED_SUFFIX)]
     new = FLIGHTS_DIRECTORY.glob(f"*/*/logs/*{FLIGHT_LOG_SUFFIX}") if FLIGHTS_DIRECTORY.is_dir() else []

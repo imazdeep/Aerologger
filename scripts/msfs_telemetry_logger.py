@@ -120,11 +120,12 @@ MSFS_PROCESS_NAMES = ("FlightSimulator.exe", "FlightSimulator2024.exe")
 
 
 # =============================================================================
-# Files used to control the logger (live next to this script, not in the logs)
+# Files used to control the logger (in the project's control folder, not in the logs)
 # =============================================================================
 
-SCRIPT_DIR = Path(__file__).resolve().parent
-CONTROL_DIR = SCRIPT_DIR / "control"
+SCRIPT_DIR = Path(__file__).resolve().parent          # <project>/scripts
+PROJECT_DIR = SCRIPT_DIR.parent
+CONTROL_DIR = PROJECT_DIR / "control"
 STOP_FILE = CONTROL_DIR / "STOP"          # Stop_Logger.cmd creates this file
 LOCK_FILE = CONTROL_DIR / "logger.lock"   # stops two loggers running at once
 
@@ -133,7 +134,7 @@ FLIGHT_LOG_SUFFIX = "_flightlog"          # <flight key>_flightlog.csv in the lo
 SNAPSHOT_SUFFIX = "_snapshot.json"        # <flight key>_snapshot.json next to it
 LOGS_FOLDER, PROCESSED_FOLDER, ANALYSIS_FOLDER = "logs", "processed", "analysis"
 SIMBRIEF_URL = "https://www.simbrief.com/api/xml.fetcher.php?userid={user}&json=1"
-PROCESSORS = [SCRIPT_DIR / "process_telemetry.py", SCRIPT_DIR / "Events" / "parse_events.py",
+PROCESSORS = [SCRIPT_DIR / "process_telemetry.py", SCRIPT_DIR / "parse_events.py",
               SCRIPT_DIR / "flight_summary.py"]     # in this order: the summary needs the events
 
 SESSION_LOG_NAME = "logger_sessions.log"   # one readable line per milestone, in LOG_DIRECTORY
