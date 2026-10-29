@@ -1249,14 +1249,15 @@ def finalize_flight_log(in_progress_path, flight_number, rows=None):
 
 
 def process_flight_log(log_path):
-    """Run the telemetry processor and the event parser on a finished log.
+    """Run the telemetry processor, the event parser and the flight summary (Supabase upload)
+    on a finished log.
 
     Each runs as its own Python process (same interpreter), so a problem in one
     can't take the logger down; their output goes to telemetry_logger.log.
     """
     if not PROCESS_AFTER_STOP or log_path is None:
         return
-    say("Processing the flight (telemetry and events)...")
+    say("Processing the flight (telemetry, events, summary + Supabase upload)...")
     flight_number = Path(log_path).name.split("_", 1)[0]
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     results = []

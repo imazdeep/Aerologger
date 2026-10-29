@@ -44,7 +44,8 @@ When a flight is running the logger:
 4. downloads the full SimBrief XML flight plan into `analysis` in the background.
 
 Every row carries the flight number (`flight_id`), so stopping is an instant rename, then the
-**telemetry processor and event parser run automatically** (`PROCESS_AFTER_STOP`). If the window was
+**telemetry processor, event parser and flight summary (uploaded to Supabase) run automatically**
+(`PROCESS_AFTER_STOP`) - whichever way it was stopped (Stream Deck, `Stop_Logger.cmd`, Ctrl+C). If the window was
 closed or the PC crashed, the next start finishes and processes the leftover recording. If MSFS
 closes or crashes during a flight, the flight is saved and processed straight away.
 
