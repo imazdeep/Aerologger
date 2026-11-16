@@ -26,6 +26,5 @@ database/airport_index.sqlite*
 # Supabase secret key - never commit
 supabase_settings.json
 
-# Airport/runway data - local only; database/DATABASE.md describes it
-database/*
-!database/DATABASE.md
+# Airport/runway data - local only; docs/database.md describes it
+database/
