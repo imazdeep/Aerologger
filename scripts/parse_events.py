@@ -31,8 +31,10 @@ Only the Python standard library is used.
 import argparse
 import csv
 import hashlib
+import itertools
 import json
 import math
+import operator
 import statistics
 import sys
 import uuid
@@ -41,6 +43,9 @@ from collections import deque
 from datetime import datetime, timedelta, timezone
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from airport_database import AirportDatabase, runway_key  # noqa: E402  (airports and runways, database/)
 
 
 # =============================================================================
@@ -53,9 +58,11 @@ OUTPUT_DIRECTORY = LOG_DIRECTORY / "processed"  # ...and their events go here
 # Flights recorded by the logger now (LOG_DIRECTORY in msfs_telemetry_logger.py):
 # <flight>\logs\<key>_flightlog.csv + <key>_snapshot.json -> <flight>\processed\<key>_events.csv
 FLIGHTS_DIRECTORY = Path.home() / "Documents" / "Aerologger"
+# OurAirports airports.csv / runways.csv: which airport and runway a takeoff or landing used.
+AIRPORT_DATABASE_DIRECTORY = PROJECT_DIR / "database"
 FLIGHT_LOG_SUFFIX = "_flightlog.csv"
 
-RULE_VERSION = "3.3"                 # docs/event_rules.md "Rule version"
+RULE_VERSION = "3.5"                 # docs/event_rules.md "Rule version"
 SCHEMA_VERSION = "events-csv-1.0"    # docs/eventscsv_schema.md "Proposed CSV header"
 
 RAW_LOG_PATTERN = "flight_log_*.csv"
@@ -235,18 +242,31 @@ LANDING_FLAPS = {"FLAPS_3", "FLAPS_FULL"}
 TOUCHDOWN_MIN_AIRBORNE_S, TOUCHDOWN_HOLD_S = 5.0, 0.5
 TOUCHDOWN_REARM_RA_FT, TOUCHDOWN_REARM_HOLD_S = 50.0, 5.0
 TOUCHDOWN_MATCH_WINDOW_S, TOUCHDOWN_VS_FRESH_S = 0.5, 0.2
-TOUCHDOWN_G_WINDOW_S = 1.0           # peak load factor is taken over this long after first contact
+# Touchdown rate (rule version 3.4): the sim's touchdown normal velocity - the speed the
+# aircraft met the runway at, perpendicular to its surface, so a sloping runway counts - is
+# preferred; else the radio altimeter's closure rate over this long before contact (the
+# Airbus LOAD<15> report's measure); else the vertical speed.
+TOUCHDOWN_RA_RATE_S = 0.5
+TOUCHDOWN_G_WINDOW_S = 1.0           # peak load factor: from first contact to this long after the last
 BOUNCE_WINDOW_S = 10.0               # back in the air this soon after touchdown = a bounce
 TOUCHDOWN_WIND_S = 5.0               # wind averaged over this long before contact
 LANDING_HEADING_S = 10.0             # runway heading taken over this much of the landing roll
-# Airbus hard-landing inspection criteria: 10 ft/s (600 ft/min) or 2.6 g; above the
-# maximum landing weight (overweight landing) 6 ft/s (360 ft/min) or 1.7 g.
-HARD_LANDING_FPM, HARD_LANDING_G = 600.0, 2.6
+RUNWAY_SLOPE_WINDOW_S = 1.0          # runway slope at the touchdown zone: radio altitude vs altitude, last second
+RUNWAY_SLOPE_MIN_GS_KT = 20.0        # ...needs this much ground speed to be measured
+# Airbus LOAD<15> (hard landing) report, which requires an inspection (AAIB Bulletin 1/2018,
+# A319 G-EZAW): normal acceleration above 2.6 g, or radio-altimeter descent rate above
+# 9 ft/s (540 ft/min) at touchdown; above the maximum landing weight 1.7 g or 6 ft/s.
+HARD_LANDING_FPM, HARD_LANDING_G = 540.0, 2.6
 OVERWEIGHT_HARD_LANDING_FPM, OVERWEIGHT_HARD_LANDING_G = 360.0, 1.7
 # SimBrief plan checks (only when the logger saved the plan for this flight).
 DIVERSION_DISTANCE_NM = 5.0         # landed further than this from the planned destination
 AIRPORT_MATCH_NM = 5.0              # ...and within this of the alternate/origin = landed there
 RUNWAY_HEADING_MATCH_DEG = 20.0     # heading on the roll within this of the planned runway course
+# Airport and runway actually used (rule version 3.5): the runway in database/runways.csv whose
+# centreline the roll was on - the last RUNWAY_ROLL_S of the takeoff roll, the first of the
+# landing roll. If none can be told, the planned runway (when at the planned airport).
+RUNWAY_ROLL_S = 10.0
+SAME_AIRPORT_NM = 2.0               # two reference points this close are the same airport
 TAXI_IN_GS_MIN_KT, TAXI_IN_GS_MAX_KT, TAXI_IN_HOLD_S = 3.0, 30.0, 3.0
 # ICAO: the landing roll ends when the aircraft leaves the runway. Short gaps in
 # the runway flag at intersections don't count.
@@ -274,6 +294,23 @@ APU_RUNNING_PCT, APU_OFF_PCT = 95.0, 1.0
 ENGINE_FIRE_LOOKBACK_S = 120.0
 ENGINE_FAILED_LOOKBACK_S = 5.0
 FUEL_EXHAUSTION_KG = 50.0
+# On the ground (rule version 3.4) a stopping engine is almost always a normal shutdown, so it
+# takes hard evidence to call it a failure: a fire, the sim's failure flag, empty tanks, or
+# the engine's own shutdown control (the Fenix master switch) still ON. Faster than this on
+# the ground - a takeoff or landing roll - it is judged as in the air.
+ENGINE_STOP_ROLL_GS_KT = 40.0
+DEFINITIVE_FUEL_CONTROLS = {"fenix_eng_master_{i}"}
+ENGINE_FAILURE_CAUSES = {"fire", "simulated_failure", "fuel_exhaustion", "flameout"}
+# Flap lever: on the ground a sweep through the detents (FULL -> 0 after landing) is one
+# selection, so each setting must hold this long there; in the air every detent counts.
+FLAPS_HOLD_S, FLAPS_GROUND_HOLD_S = 0.5, 5.0
+# A lever or switch moved and put straight back (rule version 3.5) is not an event: back within
+# CONTROL_FLICK_S anywhere; back within CONTROL_SLIP_S where the selection makes no sense - gear
+# down in the air with the flaps up or more than 5,000 ft above the landing runway, flaps
+# from 0 above the maximum flap altitude, the parking brake in the air.
+CONTROL_FLICK_S, CONTROL_SLIP_S = 5.0, 60.0
+GEAR_SLIP_HEIGHT_FT = 5000.0         # = APPROACH_HEIGHT_FT: below it, with flaps out, gear down is an approach
+FLAPS_MAX_ALTITUDE_FT = 20000.0      # no flap extension above this on the A320 and most jets
 REVERSER_DEPLOYED_PCT, REVERSER_STOWED_PCT = 2.0, 0.1
 SPOILER_DEPLOYED_PCT, SPOILER_RETRACTED_PCT = 2.0, 0.1
 
@@ -316,6 +353,16 @@ def half_up(value, places=0):
 
 def flag(value):
     return None if value is None else value > 0.5
+
+
+def fitted_slope(points):
+    """Least-squares slope of [(x, y), ...]; None for fewer than two distinct x."""
+    if len(points) < 2:
+        return None
+    mx = sum(x for x, _ in points) / len(points)
+    my = sum(y for _, y in points) / len(points)
+    sxx = sum((x - mx) ** 2 for x, _ in points)
+    return None if sxx == 0 else sum((x - mx) * (y - my) for x, y in points) / sxx
 
 
 def parse_utc(text):
@@ -402,27 +449,79 @@ def sim_epoch(s):
     return (midnight + timedelta(seconds=s.zulu_time)).timestamp()
 
 
-def load_samples(path, default_engines):
+LOAD_CHUNK_ROWS = 4096               # rows converted at a time while loading (keeps memory flat)
+
+
+def _numbers(cells):
+    """A column of CSV text as floats; None where blank, not a number or not finite."""
+    try:
+        values = list(map(float, cells))         # every cell a number - the usual case, done in C
+    except ValueError:
+        if not any(cells):                       # an empty column (an engine the aircraft doesn't have)
+            return [None] * len(cells)
+        return [to_float(cell) for cell in cells]
+    if math.isfinite(sum(values)):               # a NaN or infinity anywhere would show in the sum
+        return values
+    return [value if math.isfinite(value) else None for value in values]
+
+
+def load_samples(path, default_engines, extra=None):
+    """The log's rows as Samples, plus the set of column names it has.
+
+    `extra` ({column: []}) is filled with further columns as floats, one per
+    sample, for callers that need more than the rules do.
+
+    The log is read a block of rows at a time and converted a column at a time:
+    parsing 1.5 million cells one by one was most of the parser's running time.
+    """
+    extra = {} if extra is None else extra
     with open(path, newline="", encoding="utf-8") as f:
-        reader = csv.DictReader(f)
-        header = set(reader.fieldnames or [])
+        reader = csv.reader(f)
+        fieldnames = next(reader, None) or []
+        header = set(fieldnames)
+        width = len(fieldnames)
+        where = {name: k for k, name in enumerate(fieldnames)}      # a repeated name: the last one
+        wanted = [c for c in dict.fromkeys((*NUMERIC_COLUMNS, *extra, "captured_at_utc", "title"))
+                  if c in where]
+        places = [where[c] for c in wanted]
+        if len(places) > 1:
+            pick = operator.itemgetter(*places)
+        else:
+            pick = lambda row: tuple(row[k] for k in places)
         samples = []
         engines = default_engines
-        for i, row in enumerate(reader):
-            s = Sample()
-            s.i = i
-            for column in NUMERIC_COLUMNS:
-                setattr(s, column, to_float(row.get(column)))
-            moment = parse_utc(row.get("captured_at_utc"))
-            s.pc = moment.timestamp() if moment else None
-            s.sim = sim_epoch(s)
-            s.title = (row.get("title") or "").strip() or None
-            s.paused = bool(s.pause_ex1) if s.pause_ex1 is not None else False
-            s.on_ground = flag(s.on_ground_state)
-            if s.number_of_engines is not None:
-                engines = int(min(max(s.number_of_engines, 0), 4))
-            s.engines = engines
-            samples.append(s)
+        while True:
+            lines = list(itertools.islice(reader, LOAD_CHUNK_ROWS))
+            if not lines:
+                break
+            # Blank lines are skipped; a short row reads as blank cells.
+            block = [row if len(row) >= width else row + [""] * (width - len(row))
+                     for row in lines if row]
+            if not block:
+                continue
+            cells = dict(zip(wanted, zip(*map(pick, block))))
+            nothing = [None] * len(block)
+            numbers = {c: _numbers(cells[c]) if c in cells else nothing
+                       for c in dict.fromkeys((*NUMERIC_COLUMNS, *extra))}
+            for column, values in extra.items():
+                values.extend(numbers[column])
+            rows = zip(zip(*[numbers[c] for c in NUMERIC_COLUMNS]),
+                       cells.get("captured_at_utc", nothing), cells.get("title", nothing))
+            for values, captured, title in rows:
+                s = Sample()
+                s.i = len(samples)
+                for column, value in zip(NUMERIC_COLUMNS, values):
+                    setattr(s, column, value)
+                moment = parse_utc(captured)
+                s.pc = moment.timestamp() if moment else None
+                s.sim = sim_epoch(s)
+                s.title = (title or "").strip() or None
+                s.paused = bool(s.pause_ex1) if s.pause_ex1 is not None else False
+                s.on_ground = flag(s.on_ground_state)
+                if s.number_of_engines is not None:
+                    engines = int(min(max(s.number_of_engines, 0), 4))
+                s.engines = engines
+                samples.append(s)
     return samples, header
 
 
@@ -995,6 +1094,87 @@ class Timeline:
 
 
 # =============================================================================
+# ACCIDENTAL CONTROL MOVEMENTS - a lever moved and put straight back is no event
+# =============================================================================
+
+def ignore_control_slips(samples, timeline, sources, is_fenix):
+    """Take accidental lever / switch movements out of the samples, before detection.
+
+    A control that leaves a position and is back in it within CONTROL_FLICK_S was knocked
+    or flicked, not selected: the gear can't even travel in that time. Where the selection
+    makes no operational sense the allowance is CONTROL_SLIP_S - the gear lever down in the
+    air with the flaps up or far above the airfield, flaps out above the maximum flap
+    altitude, the parking brake set in the air.
+
+    The samples of such an excursion are rewritten to the position the control came from and
+    returned to, so nothing downstream sees it: no GEAR_DOWN / GEAR_UP pair, and no approach,
+    go-around or phase change built on it. Returns what was ignored, for the report.
+    """
+    flaps = sources["flaps"][0]
+    brake = "fenix_parking_brake" if is_fenix else "brake_parking_position"
+
+    def airborne(run):
+        return all(s.on_ground is False for s in run)
+
+    def flaps_limit(run, position, came_from):
+        high = all(s.indicated_altitude_ft is not None and s.indicated_altitude_ft >= FLAPS_MAX_ALTITUDE_FT
+                   for s in run)
+        return CONTROL_SLIP_S if came_from == 0 and high and airborne(run) else CONTROL_FLICK_S
+
+    def gear_limit(run, position, came_from):
+        if position != 1 or not airborne(run):
+            return CONTROL_FLICK_S
+        clean = flaps is not None and all(flaps(s) == "FLAPS_0" for s in run)
+        high = all(height_above_landing(s) >= GEAR_SLIP_HEIGHT_FT for s in run)
+        return CONTROL_SLIP_S if clean or high else CONTROL_FLICK_S
+
+    def brake_limit(run, position, came_from):
+        return CONTROL_SLIP_S if position == 1 and airborne(run) else CONTROL_FLICK_S
+
+    flick = lambda run, position, came_from: CONTROL_FLICK_S
+    # The flaps come first: the gear rule reads them. (control, column, limit, position names)
+    controls = [
+        ("flaps", "flap_lever_detent" if is_fenix else "flaps_handle_index_index", flaps_limit, None),
+        ("gear", "gear_handle_position", gear_limit, {0: "up", 1: "down"}),
+        ("parking_brake", brake, brake_limit, {0: "released", 1: "set"}),
+        ("spoilers_armed", "spoilers_armed", flick, {0: "disarmed", 1: "armed"}),
+        ("apu_bleed", "fenix_apu_bleed" if is_fenix else "bleed_air_apu", flick, {0: "off", 1: "on"}),
+    ]
+    ignored = []
+    for control, column, limit, names in controls:
+        read = operator.attrgetter(column)
+        runs = []                              # [position, first sample] of each stretch in one position
+        for s in samples:
+            value = read(s)
+            if value is None:
+                continue
+            position = int(round(value))
+            if not runs or runs[-1][0] != position:
+                runs.append([position, s.i])
+                # A stretch between two stretches of the same position: was it a slip?
+                while len(runs) >= 3 and runs[-3][0] == runs[-1][0]:
+                    (came_from, _), (moved_to, first), (_, back) = runs[-3:]
+                    run = samples[first:back]
+                    seconds = timeline.seconds(first, back)
+                    allowed = limit(run, moved_to, came_from)
+                    if seconds is None or seconds >= allowed:
+                        break
+                    for x in run:
+                        if read(x) is not None:
+                            setattr(x, column, float(came_from))
+                    label = lambda v: names[v] if names and v in names else str(v)
+                    ignored.append({
+                        "control": control, "moved_to": label(moved_to), "returned_to": label(came_from),
+                        "at_utc": iso_z(samples[first].pc) if samples[first].pc else None,
+                        "duration_s": half_up(seconds, 1), "allowance_s": allowed,
+                        "airborne": samples[first].on_ground is False,
+                        "altitude_msl_ft": half_up(samples[first].plane_altitude)})
+                    del runs[-2:]              # the stretch before simply carries on
+    ignored.sort(key=lambda entry: entry["at_utc"] or "")
+    return ignored
+
+
+# =============================================================================
 # DETECTION BUILDING BLOCKS
 # =============================================================================
 
@@ -1039,8 +1219,9 @@ class StateChange:
         self.since = None          # onset index of the current state
         self.pending = None        # (value, onset index, onset time)
 
-    def update(self, value, i, now):
-        """Returns (new value, onset index, onset of the previous state) or None."""
+    def update(self, value, i, now, seconds=None):
+        """Returns (new value, onset index, onset of the previous state) or None.
+        `seconds` overrides the confirmation time for this sample."""
         if value is None or now is None:
             self.pending = None
             return None
@@ -1052,7 +1233,7 @@ class StateChange:
             return None
         if self.pending is None or self.pending[0] != value:
             self.pending = (value, i, now)
-        if now - self.pending[2] >= self.seconds:
+        if now - self.pending[2] >= (self.seconds if seconds is None else seconds):
             _, onset, _ = self.pending
             previous_since = self.since
             self.state, self.since, self.pending = value, onset, None
@@ -1065,11 +1246,13 @@ class StateChange:
 # =============================================================================
 
 class FlightEventDetector:
-    def __init__(self, samples, timeline, sources, plan=None):
+    def __init__(self, samples, timeline, sources, plan=None, airports=None):
         self.samples = samples
         self.tl = timeline
         self.sources = sources
         self.plan = plan               # SimBrief plan (load_flight_plan) or None
+        self.airports = airports       # AirportDatabase, or None (then only the plan is used)
+        self.landing_place = None      # where the latest landing was (_place)
         self.takeoff_heading = None
         self.threshold_ias = None      # IAS crossing 50 ft on the current approach
         self.diversion_done = False
@@ -1144,7 +1327,7 @@ class FlightEventDetector:
             specs.append((f"engine_{i}", self._engine_reader(i), 2.0, "op", f"ENGINE_{i}_START",
                           f"ENGINE_{i}_SHUTDOWN", "engine_observed_running_duration_s"))
         self.state_changes = [(spec, StateChange(spec[2])) for spec in specs if spec[1] is not None]
-        self.flaps = StateChange(0.5) if src["flaps"][0] else None
+        self.flaps = StateChange(FLAPS_HOLD_S) if src["flaps"][0] else None
         self.sim_rate = StateChange(0.0)
 
     @staticmethod
@@ -1187,7 +1370,8 @@ class FlightEventDetector:
                 self.emit(off_event, onset, details)
 
         if self.flaps is not None:
-            result = self.flaps.update(self.sources["flaps"][0](s), i, self.op_time(i))
+            result = self.flaps.update(self.sources["flaps"][0](s), i, self.op_time(i),
+                                       FLAPS_GROUND_HOLD_S if s.on_ground else None)
             if result:
                 self.emit(result[0], result[1])
         result = self.sim_rate.update(s.sim_rate, i, self.pc_time(i))
@@ -1227,8 +1411,8 @@ class FlightEventDetector:
         s = self.samples[onset]
         airborne = s.on_ground is False
         if running:
+            stopped = self.engine_stopped_at.pop(n, None)
             if airborne:
-                stopped = self.engine_stopped_at.pop(n, None)
                 self.emit(f"ENGINE_{n}_RELIGHT", onset, {
                     "seconds_since_engine_stopped": self.op_seconds(stopped, onset) if stopped is not None
                     else None})
@@ -1237,48 +1421,55 @@ class FlightEventDetector:
             if self.first_engine_start is None:
                 self.first_engine_start = onset
             return
-        details = {"engine_observed_running_duration_s": self.op_seconds(previous_since, onset)}
-        if not airborne:
-            self.emit(f"ENGINE_{n}_SHUTDOWN", onset, details)
-            return
+        # Every stop is classified (docs/event_rules.md 3.3, 3.4). In the air: failure or
+        # shutdown in flight. On the ground: failure only on hard evidence, unless rolling
+        # fast (a takeoff or landing roll), where it is judged as in the air.
+        rolling = s.on_ground is True and (s.ground_speed_kt or 0) > ENGINE_STOP_ROLL_GS_KT
+        cause, details = self._classify_engine_stop(n, onset, now_index, strict=not (airborne or rolling))
+        details = {"engine_observed_running_duration_s": self.op_seconds(previous_since, onset), **details}
         self.engine_stopped_at[n] = onset
-        event_id, more = self._classify_engine_stop(n, onset, now_index)
-        details.update(more)
-        self.emit(event_id, onset, details)
+        failure = cause in ENGINE_FAILURE_CAUSES
+        kind = "FAILURE" if failure else "SHUTDOWN_IN_FLIGHT" if airborne else "SHUTDOWN"
+        self.emit(f"ENGINE_{n}_{kind}", onset, details)
 
-    def _classify_engine_stop(self, n, onset, now_index):
-        """(event id, details) for engine n stopping in the air (docs/event_rules.md 3.3)."""
+    def _classify_engine_stop(self, n, onset, now_index, strict):
+        """(cause, details) for engine n stopping. `strict`: on the ground at taxi speed,
+        where only a fire, the sim's failure flag, empty tanks or a definitive fuel
+        control still ON make it a failure."""
         s, last = self.samples[onset], self.samples[now_index]
         fire = self._any_flag(self.sources["engine_fire"][0], n,
                               self._back_to(onset, ENGINE_FIRE_LOOKBACK_S), now_index)
         failed = self._any_flag(self.sources["engine_failed"][0], n,
                                 self._back_to(onset, ENGINE_FAILED_LOOKBACK_S), now_index)
         trusted = self.fuel_control_trusted[n]
+        # Only the preferred trusted signal is read: on the Fenix the fuel valve follows the
+        # engine (it closes as the engine stops), so only the master switch shows the crew's action.
         if trusted:
             column = trusted[0].format(i=n)
             cut = any(flag(getattr(self.samples[k], column)) is False for k in range(onset, now_index + 1))
             fuel_control, signal = ("cut_off" if cut else "on"), column
+            definitive = trusted[0] in DEFINITIVE_FUEL_CONTROLS
         else:
-            fuel_control, signal = "unknown", "none"
+            fuel_control, signal, definitive = "unknown", "none", False
         fob = s.fuel_total_kg
         if fire:
             cause = "fire"
         elif failed:
             cause = "simulated_failure"
-        elif fob is not None and fob < FUEL_EXHAUSTION_KG:
-            cause = "fuel_exhaustion"
         elif fuel_control == "cut_off":
             cause = "crew_shutdown"
-        elif fuel_control == "on":
+        elif fob is not None and fob < FUEL_EXHAUSTION_KG:
+            cause = "fuel_exhaustion"
+        elif fuel_control == "on" and (definitive or not strict):
+            # A generic fuel valve stays open when a piston or older jet is shut down with
+            # the mixture / cut-off lever, so on the ground it isn't proof of a flameout.
             cause = "flameout"
         else:
             cause = "undetermined"
         others = sum(1 for k in installed(last) if k != n and flag(getattr(last, f"eng_combustion_{k}")))
-        details = {"cause": cause, "fuel_control": fuel_control, "fuel_control_signal": signal,
-                   "fire_signal": fire or "none", "fuel_on_board_kg": half_up(fob),
-                   "other_engines_running": others}
-        kind = "SHUTDOWN_IN_FLIGHT" if cause in ("crew_shutdown", "undetermined") else "FAILURE"
-        return f"ENGINE_{n}_{kind}", details
+        return cause, {"cause": cause, "fuel_control": fuel_control, "fuel_control_signal": signal,
+                       "fire_signal": fire or "none", "fuel_on_board_kg": half_up(fob),
+                       "other_engines_running": others}
 
     # ---- the flight sequence ------------------------------------------------
 
@@ -1337,6 +1528,8 @@ class FlightEventDetector:
         self.descent_armed = True
         self.descent_start = None
         self.descended = False         # TOD/DESCENT seen this leg: no TOC or CRUISE until the next liftoff
+        self.descent_segments = 0      # DESCENT events this leg
+        self.level_off_at = None       # (index, altitude) where the last descent segment levelled off
         self._clear_approach()
         self.final_done = False
         self.final_active = False
@@ -1352,6 +1545,8 @@ class FlightEventDetector:
         self.taxi_speed_index = None   # slowed to taxi speed after touchdown
         self.rollout_on_runway = False # the runway flag was seen true after touchdown
         self.taxi_in_ended = False
+        self.in_candidate = None       # brake-set stop with an engine running: on-blocks if shut down there
+        self.taxi_in_stops = 0         # such stops the aircraft moved on from (not on-blocks)
         self.stop_start = None
         self.parked_done = False
         self.ground_run_start = None
@@ -1378,6 +1573,9 @@ class FlightEventDetector:
             self._update_state_changes(i, s)
             self._sequence(i, s)
         self._confirm_cruise_level()   # recording ended in the cruise
+        if self.landed and self.in_candidate is not None and not self.taxi_in_ended:
+            # Recording ended at a brake-set stop with an engine still running: that stop was on-blocks.
+            self._emit_taxi_in_ended(self.in_candidate, "end_of_recording")
         for episode in self.tl.transfers:
             self._emit_fuel_transfer(episode)
         return self.events
@@ -1562,7 +1760,10 @@ class FlightEventDetector:
         """Rotation, weight, flaps and wind for the takeoff (roll start -> liftoff)."""
         samples = self.samples
         o = samples[liftoff]
-        gw, fob = o.aircraft_gross_weight_kg, o.fuel_total_kg
+        # Takeoff weight and fuel are at brake release (the start of the roll), as on the
+        # loadsheet and in the SimBrief plan; at liftoff only if the roll wasn't recorded.
+        w = samples[roll] if roll is not None else o
+        gw, fob = w.aircraft_gross_weight_kg, w.fuel_total_kg
         out = {"rotation_ias_kt": None, "rotation_rate_deg_s": None,
                "takeoff_weight_kg": half_up(gw),
                "zero_fuel_weight_kg": half_up(gw - fob) if gw is not None and fob is not None else None,
@@ -1573,12 +1774,16 @@ class FlightEventDetector:
         if roll is not None and roll < liftoff:
             self._rotation_and_wind(roll, liftoff, out)
         plan = self.plan
+        place = self._place(self._roll_back(liftoff, roll), liftoff, self.takeoff_heading,
+                            plan["origin"] if plan else None, plan["takeoff"] if plan else None)
+        out.update({"takeoff_airport_icao": place["icao"], "takeoff_runway": place["runway"],
+                    "takeoff_runway_source": place["source"]})
         if plan:
             t = plan["takeoff"]
             vr = t.get("speeds_vr")
             out.update({
                 "planned_takeoff_runway": t.get("identifier"),
-                "planned_takeoff_runway_used": runway_matches(self.takeoff_heading, t.get("true_course")),
+                "planned_takeoff_runway_used": self._planned_runway_used(place, plan["origin"], t, self.takeoff_heading),
                 "planned_takeoff_flaps": t.get("flap_setting"),
                 "planned_v1_kt": half_up(t.get("speeds_v1")), "planned_vr_kt": half_up(vr),
                 "planned_v2_kt": half_up(t.get("speeds_v2")),
@@ -1614,10 +1819,97 @@ class FlightEventDetector:
         out["headwind_kt"], out["crosswind_kt"] = half_up(head), half_up(cross)
         self.takeoff_heading = runway
 
+    def _roll_back(self, liftoff, roll):
+        """The sample RUNWAY_ROLL_S before liftoff (not before the roll began): with the
+        liftoff it gives two points on the runway, past any turn onto it."""
+        k, moment = liftoff, self.samples[liftoff].pc
+        first = roll if roll is not None else 0
+        while k > first and moment is not None and self.samples[k - 1].pc is not None \
+                and moment - self.samples[k - 1].pc <= RUNWAY_ROLL_S and self.samples[k - 1].on_ground:
+            k -= 1
+        return k
+
+    def _roll_ahead(self, contact):
+        """The sample RUNWAY_ROLL_S after first contact (still on the landing roll)."""
+        k, moment, last = contact, self.samples[contact].pc, len(self.samples) - 1
+        while k < last and moment is not None and self.samples[k + 1].pc is not None \
+                and self.samples[k + 1].pc - moment <= RUNWAY_ROLL_S:
+            k += 1
+        return k
+
+    def _place(self, a, b, heading, planned_airport, planned_runway):
+        """The airport and runway of a takeoff or landing roll (samples a -> b, both on the runway).
+
+        From the runway database when a runway's centreline fits the roll; otherwise - no
+        database, the airport or its runway positions aren't in it, two runways fit - the
+        planned runway is taken as the one used, when the aircraft is at the planned airport
+        and the heading held on the roll doesn't rule that runway out.
+        Returns {"icao", "name", "runway", "source", "airport"} (None where unknown).
+        """
+        p, q = self.samples[a], self.samples[b]
+        place = {"icao": None, "name": None, "runway": None, "source": None, "airport": None}
+        if None in (p.latitude_deg, p.longitude_deg, q.latitude_deg, q.longitude_deg):
+            return place
+        plan = self.plan or {}
+        prefer = [(plan.get(name) or {}).get("icao") for name in ("origin", "destination", "alternate")]
+        found = self._ask(lambda db: db.match_runway((p.latitude_deg, p.longitude_deg),
+                                                     (q.latitude_deg, q.longitude_deg), prefer))
+        if found:
+            airport, runway, code = found["airport"], found["runway"], found["airport"]["code"]
+            # Written as the plan writes them when they are the planned airport and runway.
+            if planned_airport and AirportDatabase.is_airport(airport, planned_airport["icao"]):
+                code = planned_airport["icao"]
+                if runway_key(runway) == runway_key((planned_runway or {}).get("identifier")):
+                    runway = planned_runway["identifier"]
+            place.update(icao=code, name=airport["name"], runway=runway,
+                         source="runway_database", airport=airport)
+            return place
+        at_planned = planned_airport and None not in (planned_airport["latitude_deg"],
+                                                      planned_airport["longitude_deg"]) and haversine_nm(
+            q.latitude_deg, q.longitude_deg, planned_airport["latitude_deg"],
+            planned_airport["longitude_deg"]) <= AIRPORT_MATCH_NM
+        if at_planned:
+            airport = self._ask(lambda db: db.airport(planned_airport["icao"]))
+            place.update(icao=planned_airport["icao"], name=airport["name"] if airport else None, airport=airport)
+            identifier = (planned_runway or {}).get("identifier")
+            if identifier and runway_matches(heading, planned_runway.get("true_course")) is not False:
+                place.update(runway=identifier, source="planned")
+        else:
+            airport = self._ask(lambda db: db.nearest_airport(q.latitude_deg, q.longitude_deg, AIRPORT_MATCH_NM))
+            if airport:
+                place.update(icao=airport["code"], name=airport["name"], airport=airport)
+        return place
+
+    def _ask(self, question):
+        """A database lookup; None without a database. One that fails switches the database
+        off for the rest of the flight (the plan is used instead) and is noted in the report."""
+        if self.airports is None:
+            return None
+        try:
+            return question(self.airports)
+        except Exception as exc:          # a damaged index or CSV must never stop the parser
+            self.methods["airport_database_error"] = f"{type(exc).__name__}: {exc} - planned runways used instead"
+            self.airports = None
+            return None
+
+    @staticmethod
+    def _planned_runway_used(place, planned_airport, planned_runway, heading):
+        """Was the planned runway the one used? None when it can't be told."""
+        identifier = planned_runway.get("identifier")
+        if not identifier:
+            return None
+        if place["source"] == "runway_database":
+            # The same runway number at another airport (a diversion) isn't the planned runway.
+            return (AirportDatabase.is_airport(place["airport"], planned_airport["icao"])
+                    and runway_key(place["runway"]) == runway_key(identifier))
+        if place["icao"] != planned_airport["icao"]:
+            return False if place["icao"] else None
+        return runway_matches(heading, planned_runway.get("true_course"))
+
     def _plan_takeoff_checks(self, roll, liftoff, details):
         """Weight and fuel limits from the SimBrief plan, for the flight's first takeoff."""
-        plan, o = self.plan, self.samples[liftoff]
-        # Maximum takeoff weight: structural, or the planned runway's performance
+        plan, o = self.plan, self.samples[roll if roll is not None else liftoff]
+        # Maximum takeoff weight (at brake release): structural, or the planned runway's performance
         # limit when that runway was used and is the lower of the two.
         mtow, limit = plan["max_tow_struct_kg"], "structural"
         runway_limit = plan["takeoff_runway_limit_kg"]
@@ -1638,7 +1930,7 @@ class FlightEventDetector:
                 "zero_fuel_weight_kg": half_up(zfw), "max_zero_fuel_weight_kg": half_up(plan["max_zfw_kg"]),
                 "exceeded": exceeded})
         # Fuel at brake release against the plan's minimum takeoff fuel.
-        r = self.samples[roll] if roll is not None else o
+        r = o
         minimum = plan["min_takeoff_fuel_kg"]
         if r.fuel_total_kg is not None and minimum is not None and r.fuel_total_kg < minimum:
             self.emit("TAKEOFF_FUEL_BELOW_MINIMUM", roll if roll is not None else liftoff, {
@@ -1674,6 +1966,7 @@ class FlightEventDetector:
         self.climb_armed, self.climb_segment_start = False, onset
         self.level_off, self.cruise_reached = None, False
         self.descended = False
+        self.descent_segments, self.level_off_at = 0, None
         self._clear_approach()
         self._clear_gates()
         self.gate_results = {}
@@ -1761,18 +2054,28 @@ class FlightEventDetector:
                 self.descent_start = onset
                 self.descended = True
 
-        # DESCENT - a sustained descent segment (500 ft lost); re-armed by level flight or a climb.
+        # DESCENT - a sustained descent segment (500 ft lost); re-armed by level flight or a
+        # climb. Each one after the first resumes the descent from a level-off (or a climb).
         if self.descent_armed:
             onset = h["descent"].update(vs < DESCENT_VS_FPM, i, t)
             if onset is not None and self._altitude_lost(onset, alt) >= DESCENT_CONFIRM_LOSS_FT:
-                self.emit("DESCENT", onset)
+                self.descent_segments += 1
+                details = {"descent_segment": self.descent_segments}
+                if self.level_off_at is not None:
+                    level_index, level_alt = self.level_off_at
+                    details.update(level_off_altitude_ft=half_up(level_alt),
+                                   level_off_duration_s=self.op_seconds(level_index, onset))
+                self.emit("DESCENT", onset, details)
                 self.descent_armed = False
                 self.descended = True
                 if self.descent_start is None:
                     self.descent_start = onset
-        elif h["descent_rearm"].update(vs > DESCENT_REARM_VS_FPM, i, t) is not None:
-            self.descent_armed = True
-            h["descent"].reset()
+        else:
+            rearm = h["descent_rearm"].update(vs > DESCENT_REARM_VS_FPM, i, t)
+            if rearm is not None:
+                self.descent_armed = True
+                self.level_off_at = (rearm, self.samples[rearm].indicated_altitude_ft)
+                h["descent"].reset()
 
         # An approach attempt is in progress once we're low and descending.
         if self.lifted and h["low_approach"].update(
@@ -1863,7 +2166,9 @@ class FlightEventDetector:
             prev = self.prev_height_landing
             if prev is not None and vs < 0:
                 for gate in STABLE_GATES_FT:
-                    if prev > gate >= s.h_arr and gate not in self.gates:
+                    # The last descent through a gate is the one judged: a circuit flown
+                    # at 1,000 ft crosses that gate before the final descent does.
+                    if prev > gate >= s.h_arr:
                         self.gates[gate] = self._gate_state(i, s)
                 if prev > THRESHOLD_HEIGHT_FT >= s.h_arr:
                     self.threshold_ias = s.ias_kt
@@ -1986,12 +2291,19 @@ class FlightEventDetector:
         self._confirm_cruise_level()                  # landed without a confirmed TOD
         if self.gates:
             self._evaluate_gates(None)                # 50 ft wasn't seen: no threshold speed
-        rate, method = self._touchdown_rate(contact)
-        peak_g = self._touchdown_g(contact)
+        rate, method, source = self._touchdown_rate(contact)
+        peak_g = self._touchdown_g(contact, onset)
         self.methods.setdefault("touchdown_descent_rate", []).append(
             {"touchdown_at_utc": iso_z(c.pc) if c.pc else None, "method": method})
+        vs_before = self._vs_before_contact(contact, TOUCHDOWN_MATCH_WINDOW_S)
+        slope = self._runway_slope(contact)
         details = {
             "touchdown_descent_rate_fpm": half_up(rate),
+            "touchdown_rate_source": source,
+            # What most landing-rate tools show: the vertical speed as the wheels touched.
+            # It ignores the runway's slope, which the descent rate above includes.
+            "touchdown_vertical_speed_fpm": half_up(vs_before) if vs_before is not None else None,
+            "runway_slope_pct": half_up(slope, 1),
             "touchdown_peak_g": half_up(peak_g, 2),
             "pitch_deg": half_up(standard_pitch(c), 1),
             "bank_deg": half_up(standard_bank(c), 1),
@@ -2005,14 +2317,20 @@ class FlightEventDetector:
         details["landing_fuel_kg"] = half_up(c.fuel_total_kg)
         lw, max_ldw = c.aircraft_gross_weight_kg, (self.plan or {}).get("max_ldw_kg")
         overweight = lw is not None and max_ldw is not None and lw > max_ldw
+        place = self._place(contact, self._roll_ahead(contact), landing_heading,
+                            self.plan["destination"] if self.plan else None,
+                            self.plan["landing"] if self.plan else None)
+        self.landing_place = place
+        details.update({"landing_airport_icao": place["icao"], "landing_runway": place["runway"],
+                        "landing_runway_source": place["source"]})
         if self.plan:
-            details.update(self._plan_landing_details(c, landing_heading))
+            details.update(self._plan_landing_details(c, landing_heading, place))
         self.touchdown_event = self.emit("TOUCHDOWN", contact, details, confirm=i)
         # Hard landing - lower limits when landing above the maximum landing weight.
         rate_limit, g_limit = ((OVERWEIGHT_HARD_LANDING_FPM, OVERWEIGHT_HARD_LANDING_G) if overweight
                                else (HARD_LANDING_FPM, HARD_LANDING_G))
-        hard_rate = rate is not None and rate >= rate_limit
-        hard_g = peak_g is not None and peak_g >= g_limit
+        hard_rate = rate is not None and rate > rate_limit
+        hard_g = peak_g is not None and peak_g > g_limit
         if hard_rate or hard_g:
             self.emit("HARD_LANDING", contact, {
                 "touchdown_descent_rate_fpm": half_up(rate),
@@ -2020,8 +2338,8 @@ class FlightEventDetector:
                 "touchdown_peak_g": half_up(peak_g, 2),
                 "criterion": "descent_rate_and_g" if hard_rate and hard_g
                              else "descent_rate" if hard_rate else "vertical_g",
-                "limits": "overweight landing (360 fpm / 1.7 g)" if overweight
-                          else "normal (600 fpm / 2.6 g)"}, confirm=i)
+                "limits": f"{'overweight landing' if overweight else 'normal'} "
+                          f"({rate_limit:.0f} fpm / {g_limit} g)"}, confirm=i)
         if self.plan:
             self._plan_landing_checks(contact, overweight)
         self.legs.append((self.liftoff, contact))
@@ -2034,6 +2352,7 @@ class FlightEventDetector:
         self._clear_gates()
         self.gate_results = {}
         self.taxi_in_start, self.taxi_in_ended, self.parked_done = None, False, False
+        self.in_candidate, self.taxi_in_stops = None, 0
         self.taxi_speed_index, self.rollout_on_runway = None, False
         self.touchdown_index = contact
         self.threshold_ias = None
@@ -2042,17 +2361,64 @@ class FlightEventDetector:
         h["vacated"].reset()
         h["taxi_in"].reset()
 
-    def _touchdown_g(self, contact):
-        """Peak vertical load factor in the first second after contact (g), or None."""
-        start = self.samples[contact].pc
+    def _touchdown_g(self, contact, settled):
+        """Peak vertical load factor (g) from first contact to one second after the last
+        (the contact it settled on - later than the first after a bounce), or None."""
+        end = self.samples[settled].pc
         values = []
         for s in self.samples[contact:]:
-            if s.pc is None or start is None or s.pc - start > TOUCHDOWN_G_WINDOW_S:
+            if s.pc is None or end is None or s.pc - end > TOUCHDOWN_G_WINDOW_S:
                 break
             g = load_factor(s)
             if g is not None:
                 values.append(g)
         return max(values) if values else None
+
+    def _vs_before_contact(self, contact, fresh_s):
+        """Vertical speed (fpm, signed) of the last airborne sample, if within fresh_s of contact."""
+        if contact < 1:
+            return None
+        p, c = self.samples[contact - 1], self.samples[contact]
+        if p.vertical_speed_fpm is None or p.pc is None or c.pc is None or c.pc - p.pc > fresh_s:
+            return None
+        return p.vertical_speed_fpm
+
+    def _ra_closure_rate(self, contact):
+        """Rate the radio altitude closed on the runway over the last TOUCHDOWN_RA_RATE_S
+        before contact (fpm, positive down), fitted by least squares; None if it can't be."""
+        start = self.samples[contact].pc
+        points = []
+        for k in range(contact - 1, -1, -1):
+            p = self.samples[k]
+            if p.pc is None or start is None or start - p.pc > TOUCHDOWN_RA_RATE_S or p.on_ground or p.paused:
+                break
+            if p.radio_altitude_ft is not None:
+                points.append((p.pc, p.radio_altitude_ft))
+        if len(points) < 4 or points[0][0] - points[-1][0] < TOUCHDOWN_RA_RATE_S / 2:
+            return None
+        slope = fitted_slope(points)                    # ft/s, negative = closing
+        return -slope * 60.0 if slope is not None and slope < 0 else None
+
+    def _runway_slope(self, contact):
+        """Slope of the runway where the aircraft touched down (%, uphill positive): in the
+        last second before contact the radio altitude closed faster than the aircraft
+        descended if the ground rose ahead of it (uphill), slower if it fell away. None if
+        it can't be fitted. Uphill makes the touchdown descent rate higher than the VS."""
+        start, gs = self.samples[contact].pc, self.samples[contact].ground_speed_kt
+        if start is None or gs is None or gs < RUNWAY_SLOPE_MIN_GS_KT:
+            return None
+        altitude, radio = [], []
+        for k in range(contact - 1, -1, -1):
+            p = self.samples[k]
+            if p.pc is None or start - p.pc > RUNWAY_SLOPE_WINDOW_S or p.on_ground or p.paused:
+                break
+            if p.plane_altitude is not None and p.radio_altitude_ft is not None:
+                altitude.append((p.pc, p.plane_altitude))
+                radio.append((p.pc, p.radio_altitude_ft))
+        if len(altitude) < 4 or altitude[0][0] - altitude[-1][0] < RUNWAY_SLOPE_WINDOW_S / 2:
+            return None
+        rising = fitted_slope(altitude) - fitted_slope(radio)      # ft/s the ground rose under the aircraft
+        return rising / (gs / FT_S_TO_KT) * 100.0
 
     def _landing_wind(self, contact):
         """(headwind, crosswind, runway heading) at touchdown; the runway heading is the
@@ -2072,7 +2438,7 @@ class FlightEventDetector:
         head, cross = wind_components(*mean_wind(before), runway)
         return half_up(head), half_up(cross), runway
 
-    def _plan_landing_details(self, c, landing_heading):
+    def _plan_landing_details(self, c, landing_heading, place):
         """Touchdown compared with the SimBrief plan."""
         plan, land = self.plan, self.plan["landing"]
         lw = c.aircraft_gross_weight_kg
@@ -2082,7 +2448,7 @@ class FlightEventDetector:
             vref = land["vref_kt"] * math.sqrt(lw / land["vref_weight_kg"])
         return {
             "planned_landing_runway": land.get("identifier"),
-            "planned_landing_runway_used": runway_matches(landing_heading, land.get("true_course")),
+            "planned_landing_runway_used": self._planned_runway_used(place, plan["destination"], land, landing_heading),
             "planned_landing_flaps": land.get("flap_setting"),
             "planned_landing_fuel_kg": half_up(plan["plan_landing_fuel_kg"]),
             "planned_vref_kt": half_up(vref),
@@ -2104,49 +2470,84 @@ class FlightEventDetector:
             self.emit("LANDING_BELOW_FINAL_RESERVE", contact, {
                 "landing_fuel_kg": half_up(c.fuel_total_kg), "final_reserve_fuel_kg": half_up(reserve),
                 "shortfall_kg": half_up(reserve - c.fuel_total_kg)})
-        # DIVERSION - the (first) landing away from the planned destination.
+        self._diversion(contact)
+
+    def _diversion(self, contact):
+        """DIVERSION - the (first) landing at another airport than the planned destination,
+        with the airport and the runway landed at."""
+        plan, c, place = self.plan, self.samples[contact], self.landing_place or {}
         dest = plan["destination"]
-        if self.diversion_done or None in (c.latitude_deg, c.longitude_deg,
-                                           dest["latitude_deg"], dest["longitude_deg"]):
+        if self.diversion_done or None in (c.latitude_deg, c.longitude_deg):
             return
-        away = haversine_nm(c.latitude_deg, c.longitude_deg, dest["latitude_deg"], dest["longitude_deg"])
-        if away <= DIVERSION_DISTANCE_NM:
+        here = (c.latitude_deg, c.longitude_deg)
+        known = lambda a: None not in (a["latitude_deg"], a["longitude_deg"])
+        distance = lambda a: haversine_nm(*here, a["latitude_deg"], a["longitude_deg"]) if known(a) else None
+        away = distance(dest)
+        airport = place.get("airport") if place.get("source") == "runway_database" else None
+        if airport is not None and AirportDatabase.is_airport(airport, dest["icao"]):
+            return                                     # on a runway of the planned destination
+        if away is None and airport is None:
             return
-        landed_at, icao = "other_airport", None
-        for name in ("alternate", "origin"):
-            a = plan[name]
-            if None not in (a["latitude_deg"], a["longitude_deg"]) and haversine_nm(
-                    c.latitude_deg, c.longitude_deg, a["latitude_deg"], a["longitude_deg"]) <= AIRPORT_MATCH_NM:
-                landed_at, icao = ("alternate" if name == "alternate" else "departure_airport"), a["icao"]
+        if away is not None and away <= DIVERSION_DISTANCE_NM:
+            # Close to the destination: a diversion only if the runway landed on belongs to a
+            # different airport (not the same one under another code).
+            if airport is None or airport["lat"] is None or haversine_nm(
+                    airport["lat"], airport["lon"], dest["latitude_deg"], dest["longitude_deg"]) <= SAME_AIRPORT_NM:
+                return
+        landed_at, icao, name, identified_by = "other_airport", None, None, None
+        for key, label in (("alternate", "alternate"), ("origin", "departure_airport")):
+            a = plan[key]
+            near = distance(a)
+            if (airport is not None and AirportDatabase.is_airport(airport, a["icao"])) \
+                    or (airport is None and near is not None and near <= AIRPORT_MATCH_NM):
+                landed_at, icao, identified_by = label, a["icao"], "flight_plan"
                 break
+        if airport is not None:
+            icao, name, identified_by = icao or airport["code"], airport["name"], "runway_database"
+        elif icao is None and place.get("icao"):
+            # No runway fitted: the nearest airport in the database (within 5 nm).
+            icao, name, identified_by = place["icao"], place.get("name"), "airport_database"
+        elif icao is not None:
+            found = self._ask(lambda db: db.airport(icao))
+            name = found["name"] if found else None
         self.emit("DIVERSION", contact, {
-            "planned_destination": dest["icao"], "landed_at": landed_at, "landed_at_icao": icao,
+            "planned_destination": dest["icao"],
+            "planned_landing_runway": plan["landing"].get("identifier"),
+            "landed_at": landed_at, "landed_at_icao": icao, "landed_at_name": name,
+            "landed_at_runway": place.get("runway"),
+            "identified_by": identified_by,
             "distance_from_destination_nm": half_up(away, 1)})
         self.diversion_done = True
 
     def _touchdown_rate(self, contact):
-        """Descent rate at first contact (fpm, positive down) and how it was measured."""
+        """Descent rate at first contact (fpm, positive down): (rate, method, source)."""
         samples = self.samples
         pre = contact - 1
         if pre < 0:
-            return None, "unavailable"
+            return None, "unavailable", None
         before = samples[pre].plane_touchdown_normal_velocity
         start_pc = samples[contact].pc
-        # Preferred: the sim's touchdown value, proven fresh by changing at this contact.
+        # Preferred: the sim's touchdown value - the speed along the ground normal at
+        # contact - proven fresh by changing at this contact.
         if before is not None and start_pc is not None:
             k = contact
             while k < len(samples) and samples[k].pc is not None \
                     and samples[k].pc - start_pc <= TOUCHDOWN_MATCH_WINDOW_S:
                 value = samples[k].plane_touchdown_normal_velocity
                 if value is not None and value != before:
-                    return abs(value) * 60.0, "touchdown_normal_velocity (changed at contact)"
+                    return (abs(value) * 60.0, "touchdown_normal_velocity (changed at contact)",
+                            "sim_touchdown_velocity")
                 k += 1
-        # Otherwise: vertical speed just before contact, if fresh enough.
-        p = samples[pre]
-        if (p.vertical_speed_fpm is not None and p.pc is not None and start_pc is not None
-                and start_pc - p.pc <= TOUCHDOWN_VS_FRESH_S and p.vertical_speed_fpm < 0):
-            return -p.vertical_speed_fpm, "estimated from pre-contact vertical speed"
-        return None, "unavailable (no fresh touchdown value or pre-contact sample)"
+        # Otherwise: how fast the radio altitude was closing just before contact.
+        closure = self._ra_closure_rate(contact)
+        if closure is not None:
+            return (closure, f"radio altimeter closure rate over the last {TOUCHDOWN_RA_RATE_S} s "
+                             "(no fresh touchdown value)", "radio_altimeter")
+        # Last resort: vertical speed just before contact, if fresh enough (ignores the runway's slope).
+        vs = self._vs_before_contact(contact, TOUCHDOWN_VS_FRESH_S)
+        if vs is not None and vs < 0:
+            return -vs, "estimated from pre-contact vertical speed", "vertical_speed"
+        return None, "unavailable (no fresh touchdown value or pre-contact sample)", None
 
     def _arrival_ground(self, i, s, t, gs, beacon, brake):
         h = self.h
@@ -2184,40 +2585,62 @@ class FlightEventDetector:
         brake_known = self.sources["parking_brake"][0] is not None
         engines_off = all_engines_off(s)
 
-        # TAXI_IN_ENDED - stopped on the parking brake with engines still running.
+        # TAXI_IN_ENDED - on-blocks: stopped at the stand. A stop on the parking brake with
+        # an engine running is only a candidate. It is confirmed when the engines are shut
+        # down there (PARKED_AT_GATE) or the recording ends, and dropped if the aircraft moves
+        # on: a brake-set stop on the taxiway (after-landing flows, a hold short) isn't on-blocks.
         if (self.taxi_in_start is not None or self.taxi_speed_index is not None) \
-                and not self.taxi_in_ended and brake_known:
+                and not self.taxi_in_ended and brake_known and self.in_candidate is None:
             onset = h["taxi_in_end"].update(gs < STOPPED_GS_KT and brake is True and beacon is True
                                             and any_engine_running(s) is True, i, t)
             if onset is not None:
                 self._taxi_in_fallback()
-                self._emit_taxi_in_ended(onset)
-        if self.taxi_in_ended and h["moving_again"].update(gs > MOVING_AGAIN_GS_KT, i, t) is not None:
-            self.taxi_in_ended = False   # taxi-in reopens after a temporary stop
-            self.parked_done = False
+                self.in_candidate = onset
+                h["moving_again"].reset()
+        if self.in_candidate is not None and not self.taxi_in_ended \
+                and h["moving_again"].update(gs > MOVING_AGAIN_GS_KT, i, t) is not None:
+            self.in_candidate = None
+            self.taxi_in_stops += 1
+            h["taxi_in_end"].reset()
 
-        # PARKED_AT_GATE - stopped, brake set (when known), all engines shut down.
+        # PARKED_AT_GATE - stopped, brake set (when known), all engines shut down. The brake
+        # may already be released again at a confirmed brake-set stop (chocks in).
+        parked_brake = brake is not False or self.in_candidate is not None
         if not self.parked_done:
-            onset = h["parked"].update(gs < STOPPED_GS_KT and brake is not False and engines_off, i, t)
+            onset = h["parked"].update(gs < STOPPED_GS_KT and parked_brake and engines_off, i, t)
             if onset is not None:
                 self._taxi_in_fallback()
-                if self.taxi_in_start is not None and not self.taxi_in_ended and not brake_known:
-                    # Without a parking-brake source, the arrival stop is the start of
-                    # this final standstill, if engines were still running then.
-                    stop = self.stop_start if self.stop_start is not None else onset
-                    if any_engine_running(self.samples[stop]) is True:
-                        self._emit_taxi_in_ended(stop)
+                self._confirm_on_blocks(onset)
                 self.emit("PARKED_AT_GATE", onset)
                 if self.on_block is None:
                     self.on_block = onset
                 self.parked_done = True
 
-        # FLIGHT_COMPLETED - parked, engines off and beacon off.
+        # FLIGHT_COMPLETED - parked, engines off and beacon off; once parked, the brake
+        # no longer matters.
         if not self.completed_done:
-            onset = h["completed"].update(gs < STOPPED_GS_KT and brake is not False and engines_off
-                                          and beacon is False, i, t)
+            onset = h["completed"].update(gs < STOPPED_GS_KT and (parked_brake or self.parked_done)
+                                          and engines_off and beacon is False, i, t)
             if onset is not None:
                 self._emit_flight_completed(onset)
+
+    def _confirm_on_blocks(self, parked_onset):
+        """The engines were shut down at this stop: it was on-blocks (TAXI_IN_ENDED)."""
+        if self.taxi_in_ended or self.taxi_in_start is None:
+            return
+        onset = self.in_candidate
+        if onset is None:
+            # No 10 s brake-set stop with an engine running (brake unknown, or shut down
+            # quickly): on-blocks is when the brake was set in this final standstill, else
+            # its start - if an engine was still running then.
+            stop = self.stop_start if self.stop_start is not None else parked_onset
+            reader = self.sources["parking_brake"][0]
+            if reader is not None:
+                stop = next((k for k in range(stop, parked_onset + 1) if reader(self.samples[k]) is True), stop)
+            if any_engine_running(self.samples[stop]) is True:
+                onset = stop
+        if onset is not None:
+            self._emit_taxi_in_ended(onset, "engine_shutdown")
 
     def _emit_taxi_in_started(self, onset, roll_end):
         td = self.legs[-1][1] if self.legs else None
@@ -2237,10 +2660,12 @@ class FlightEventDetector:
         if self.taxi_in_start is None and self.taxi_speed_index is not None:
             self._emit_taxi_in_started(self.taxi_speed_index, "taxi_speed")
 
-    def _emit_taxi_in_ended(self, onset):
+    def _emit_taxi_in_ended(self, onset, confirmed_by):
         self.emit("TAXI_IN_ENDED", onset, {
             "taxi_in_duration_s": self.op_seconds(self.taxi_in_start, onset),
-            "taxi_in_distance_nm": half_up(self.tl.distance_nm(self.taxi_in_start, onset), 2)})
+            "taxi_in_distance_nm": half_up(self.tl.distance_nm(self.taxi_in_start, onset), 2),
+            "intermediate_stops": self.taxi_in_stops,
+            "confirmed_by": confirmed_by})
         self.taxi_in_ended = True
         if self.on_block is None:
             self.on_block = onset
@@ -2616,7 +3041,9 @@ def process(log_path):
                                "condition, and TAXI_IN_ENDED is placed at the start of the final stop.")
 
     timeline = Timeline(samples)
-    detector = FlightEventDetector(samples, timeline, sources, plan)
+    report["ignored_control_movements"] = ignore_control_slips(samples, timeline, sources, is_fenix)
+    airports = AirportDatabase(AIRPORT_DATABASE_DIRECTORY)
+    detector = FlightEventDetector(samples, timeline, sources, plan, airports)
     events = detector.run() + lifecycle_events(samples, snapshot, sources, report)
     events.sort(key=lambda e: (e.onset, EVENT_ORDER[e.event_id]))
     phases = assign_phases(events, samples)
@@ -2642,20 +3069,49 @@ def process(log_path):
                            for dep, arr in runway_elevations
                            if dep is not None or arr is not None][:10],
     }
-    methods["engine_stop_in_flight"] = {
-        "airborne": "the engine's combustion flag goes off for 2 s with SIM ON GROUND false; on the "
-                    "ground it stays ENGINE_n_SHUTDOWN",
-        "failure": f"fire (within {ENGINE_FIRE_LOOKBACK_S:.0f} s before), the sim's ENG FAILED flag, fuel on "
-                   f"board below {FUEL_EXHAUSTION_KG:.0f} kg, or the fuel control still ON (flameout)",
-        "shutdown_in_flight": "the engine master switch / fuel valve was OFF when it stopped (crew "
-                              "shutdown), or no trusted fuel-control signal (cause undetermined)",
+    methods["engine_stop"] = {
+        "detection": "the engine's combustion flag goes off for 2 s; every stop is classified (cause)",
+        "failure": f"fire (within {ENGINE_FIRE_LOOKBACK_S:.0f} s before), the sim's ENG FAILED flag, the fuel "
+                   f"control still ON (flameout), or fuel on board below {FUEL_EXHAUSTION_KG:.0f} kg",
+        "shutdown": "the engine master switch / fuel valve was OFF when it stopped (crew shutdown), or no "
+                    "trusted fuel-control signal (cause undetermined): ENGINE_n_SHUTDOWN_IN_FLIGHT in the "
+                    "air, ENGINE_n_SHUTDOWN on the ground",
+        "on_the_ground": f"at taxi speed a generic fuel valve still open is not proof of a flameout (mixture / "
+                         f"cut-off shutdowns leave it open); above {ENGINE_STOP_ROLL_GS_KT:.0f} kt (takeoff or "
+                         f"landing roll) a stop is judged as in the air",
         "relight": "the engine starts again while airborne",
     }
+    methods["touchdown"] = {
+        "descent_rate": "PLANE TOUCHDOWN NORMAL VELOCITY (speed along the ground normal at contact, so a "
+                        "sloping runway counts); else the radio altimeter's closure rate over the last "
+                        f"{TOUCHDOWN_RA_RATE_S} s; else the vertical speed just before contact",
+        "vertical_speed": "VERTICAL SPEED of the last airborne sample - what most landing-rate tools show",
+        "peak_g": f"1 + ACCELERATION WORLD Y / g, highest from first contact to {TOUCHDOWN_G_WINDOW_S:.0f} s after "
+                  "the contact it settled on",
+        "hard_landing": f"descent rate above {HARD_LANDING_FPM:.0f} fpm (9 ft/s) or peak above {HARD_LANDING_G} g; "
+                        f"above the maximum landing weight {OVERWEIGHT_HARD_LANDING_FPM:.0f} fpm or "
+                        f"{OVERWEIGHT_HARD_LANDING_G} g (Airbus LOAD<15> report criteria)",
+    }
+    methods["runway_used"] = (
+        "the runway in database/runways.csv (OurAirports) whose centreline the roll was on - within "
+        f"{RUNWAY_ROLL_S:.0f} s of liftoff / touchdown, both points within 80 m of it and the track within 20 deg; "
+        "its airport is the airport. If no runway fits (or two do), the planned runway at the planned airport "
+        "unless the roll heading rules it out (source 'planned'); otherwise unknown")
+    methods["control_slips"] = (
+        f"a lever or switch back in its position within {CONTROL_FLICK_S:.0f} s is ignored (gear, flaps, parking "
+        f"brake, spoiler arming, APU bleed); within {CONTROL_SLIP_S:.0f} s for gear down in the air with flaps up or "
+        f"{GEAR_SLIP_HEIGHT_FT:.0f} ft or more above the landing runway, flaps from 0 above "
+        f"{FLAPS_MAX_ALTITUDE_FT:.0f} ft, and the parking brake in the air - see ignored_control_movements")
+    methods["on_blocks"] = ("TAXI_IN_ENDED is the brake-set stop where the engines are then shut down (or the "
+                            "recording ends); a brake-set stop the aircraft moves on from is counted in "
+                            "intermediate_stops, not as on-blocks")
     report["measurement_methods"] = methods
     report["fuel_transfers"] = [
         {"kind": ep["kind"], "started_at_utc": iso_z(samples[ep["start"]].pc) if samples[ep["start"]].pc else None,
          "ended_at_utc": iso_z(samples[ep["end"]].pc) if samples[ep["end"]].pc else None,
          "fuel_kg": half_up(ep["kg"], 1)} for ep in timeline.transfers]
+    report["airport_database"] = {"status": airports.status, "lookups": airports.lookups}
+    airports.close()
     report["data_gaps"] = timeline.gap_count
     report["event_counts"] = {}
     for row in rows:

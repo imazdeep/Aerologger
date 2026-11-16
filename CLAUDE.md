@@ -7,6 +7,11 @@ Moved on 2026-10-29 from `C:\Users\mazde\Desktop\Aerologger_Python` to `C:\Aviat
 ## Pipeline
 `scripts/msfs_telemetry_logger.py` (SimConnect via ctypes) records while a flight is running, then runs
 `PROCESSORS` in order: `process_telemetry.py` -> `parse_events.py` -> `flight_summary.py`.
+- `parse_events.py` uses `scripts/airport_database.py` for the airport and runway of each takeoff and
+  landing: OurAirports CSVs in `database/` (not in git yet - 25 MB), indexed once into
+  `database/airport_index.sqlite` (gitignored, rebuilt when a CSV changes). No database -> planned runway.
+- `python tools/scenario_tests.py` = the regression run (recorded flights + edited copies in a temp
+  folder; never touches `Documents\Aerologger`, never uploads). Run it after changing a processor.
 - Flights: `Documents\Aerologger\DD-MM-YYYY\<FLIGHT>_DDMMYYYYHHMMz\{logs,processed,analysis}`;
   milestones in `Documents\Aerologger\logger_sessions.log`, detail in `telemetry_logger.log`.
 - Old-layout test flights (`flight_log_*.csv`) live in `dummy_data/` (not in git); the scripts still
@@ -17,7 +22,7 @@ Moved on 2026-10-29 from `C:\Users\mazde\Desktop\Aerologger_Python` to `C:\Aviat
 
 ## Supabase
 Project **Aerologger** (`fhbcyfbmryuwklivolhl`, eu-central-1, free plan). Table `public.flight_summary`
-(92 columns + `uploaded_at`, spec in `docs/flight_summary_supabase.md`), RLS on with no policies; only
+(96 columns + `uploaded_at`, spec in `docs/flight_summary_supabase.md`), RLS on with no policies; only
 the secret key in `supabase_settings.json` (gitignored - never put keys in code or git) can write.
 Upload = PostgREST upsert on `flight_uuid`; failures leave `<key>_upload_pending.txt` for `--retry`.
 `--no-upload` builds only and does not queue.
@@ -33,16 +38,29 @@ Upload = PostgREST upsert on `flight_uuid`; failures leave `<key>_upload_pending
 - Initial-climb event at 1500 ft AAL. Events must be operational and real - no "late departure" style.
 - Fenix reports ~256 kg/h engine fuel flow with engines off: count running engines only. Refuel/defuel
   episodes are detected so fuel figures don't break.
+- Rule 3.5: planned vs actual runway in events and summary (the one planned value in the summary);
+  if the runway can't be told from the database, the planned runway counts as the one used. A
+  diversion names the airport and runway. Accidental lever movements (gear lever down in the cruise
+  for under a minute, any lever back within 5 s) are not events - listed in the report instead.
 - Events viewer: one self-contained HTML file (`tools/events_viewer.html`), Esri map tiles.
 - Future idea: local FastAPI backend for a tablet on the LAN.
 
-## Open items (as of 2026-10-29)
-- Delete the old 27 Oct test row from Supabase (user doesn't want it online):
-  `delete from public.flight_summary where flight_key = 'flight_log_20261027_194850Z';`
+## Measurement notes
+- Touchdown rate = `PLANE TOUCHDOWN NORMAL VELOCITY` (speed into the runway surface, slope included;
+  matches the radio-altimeter closure on every flight). vAMSYS Pegasus shows the vertical speed
+  instead - kept as `touchdown_vertical_speed_fpm` in the TOUCHDOWN details for comparison.
+  Hard landing per Airbus LOAD<15>: > 9 ft/s (540 fpm) or > 2.6 g (rule 3.4).
+
+## Open items (as of 2026-11-16)
+- Supabase project was **paused** (INACTIVE, free-plan inactivity) on 2026-11-16: restore it in the
+  dashboard, then add the four runway columns (`alter table` in `docs/flight_summary_supabase.md`,
+  "Supabase table") - until then uploads stay pending.
+- First live flight BAW9704 EDDM-LOWW (29 Oct) is in Supabase with the 3.3 values (block time and
+  block fuel cut short by a taxiway stop); its local events are still 3.3 too. Reprocess + re-upload
+  with 3.5 once the user agrees (after the columns exist).
+- `database/` is untracked: decide whether to commit the OurAirports CSVs (25 MB) or keep them local.
 - Push to a private GitHub repo (`gh repo create Aerologger --private --source=. --remote=origin --push`)
-  - needs the user's approval.
+  - doesnt need the user's approval.
 - "Problem 5" - aircraft profiles to blank fake zero values - deferred by the user.
-- Confirm the Fenix L-vars added for rule 3.3 (`L:S_ENG_MASTER_1/2`, `L:I_ENG_FIRE_1/2`) in the sim
-  with the Fenix loaded - e.g. a probe reading them while toggling a master switch. Until then the
-  parser only trusts a master switch it has seen ON while the engine ran (else falls back to
-  `GENERAL ENG FUEL VALVE`, else cause `undetermined`).
+- `L:S_ENG_MASTER_1/2` confirmed on the 29 Oct flight. `L:I_ENG_FIRE_1/2` still unconfirmed (no
+  fire yet); the parser only trusts a signal it has seen ON while the engine ran.

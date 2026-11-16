@@ -93,17 +93,42 @@ RAD_TO_DEG = 180.0 / math.pi
 def number(row, column):
     """Raw value as a float, or None when it is missing, blank or not a number."""
     value = row.get(column)
-    if value is None or value.strip() == "":
+    if not value:                       # missing or blank
         return None
     try:
-        result = float(value)
+        result = float(value)           # spaces around it are fine; only spaces is not a number
     except ValueError:
         return None
     return result if math.isfinite(result) else None
 
 
 def round_to(value, decimals):
-    """Round half away from zero (Python's round() rounds 0.5 to even)."""
+    """Round half away from zero (Python's round() rounds 0.5 to even).
+
+    The value is rounded as written in decimal - 2.675 gives 2.68 - which
+    Decimal does exactly but slowly. Nearly every cell is an ordinary number,
+    and those are done directly: whole numbers by comparing the fraction with
+    one half (exact for a float), decimals on the digits of repr(value).
+    Anything else - exponents, huge values - still goes through Decimal.
+    """
+    if decimals == 0:
+        if -1e15 < value < 1e15:
+            whole = int(value)                          # towards zero
+            if abs(value - whole) >= 0.5:
+                whole += 1 if value > 0 else -1
+            return str(whole)
+    else:
+        digits = repr(value)
+        if "e" not in digits and "n" not in digits:     # no exponent, not inf / nan
+            whole, _, fraction = digits.partition(".")
+            if len(fraction) <= decimals:
+                scaled = int(whole + fraction.ljust(decimals, "0"))
+            else:
+                scaled = int(whole + fraction[:decimals])
+                if fraction[decimals] >= "5":
+                    scaled += -1 if digits[0] == "-" else 1
+            digits = str(abs(scaled)).rjust(decimals + 1, "0")
+            return f"{'-' if scaled < 0 else ''}{digits[:-decimals]}.{digits[-decimals:]}"
     quantum = Decimal(1).scaleb(-decimals)
     rounded = Decimal(repr(value)).quantize(quantum, rounding=ROUND_HALF_UP)
     if rounded == 0:
@@ -237,13 +262,13 @@ def engine_count(row):
 def engine(column, index):
     """An engine reading, blank when the aircraft has fewer engines than that."""
     def read(row, ctx):
-        return number(row, column) if index <= engine_count(row) else None
+        return number(row, column) if index <= ctx["engines"] else None
     return read
 
 
 def total_fuel_flow(row, ctx):
     flows = [number(row, f"engine_{i}_fuel_flow_kg_h")
-             for i in range(1, engine_count(row) + 1)]
+             for i in range(1, ctx["engines"] + 1)]
     flows = [f for f in flows if f is not None]
     return sum(flows) if flows else None
 
@@ -469,6 +494,7 @@ def process_log(raw_path, spec, include_units):
                 # Keep the row anyway: map what is there.
                 problems.append(f"row {rows_in}: {len(cells)} cells, header has {len(raw_header)}")
             row = dict(zip(raw_header, cells))
+            ctx["engines"] = engine_count(row)      # once per row, for the 25 engine fields
             writer.writerow([fmt(read(row, ctx)) for _, read, fmt in columns])
 
     # Prove the output has exactly the spec's columns, nothing was lost and the

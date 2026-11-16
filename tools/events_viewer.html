@@ -405,6 +405,12 @@ const LABELS = {
   rotation_rate_deg_s: "Rotation rate", gate_height_ft: "Gate (above runway)", speed_vs_threshold_kt: "Speed vs threshold",
   height_above_runway_ft: "Height above runway", landing_roll_end: "Landing roll ended", bounce_count: "Bounces",
   go_around_number: "Go-around number", time_to_taxi_speed_s: "Time to taxi speed", distance_to_taxi_speed_m: "Distance to taxi speed",
+  touchdown_vertical_speed_fpm: "Vertical speed at touchdown", runway_slope_pct: "Runway slope",
+  touchdown_rate_source: "Touchdown rate from", intermediate_stops: "Stops before the stand", confirmed_by: "Confirmed by",
+  descent_segment: "Descent segment", level_off_altitude_ft: "Level-off altitude", level_off_duration_s: "Level-off duration",
+  takeoff_airport_icao: "Airport", landing_airport_icao: "Airport", takeoff_runway: "Runway used", landing_runway: "Runway used",
+  takeoff_runway_source: "Runway from", landing_runway_source: "Runway from", landed_at_icao: "Landed at",
+  landed_at_name: "Airport name", landed_at_runway: "Runway landed on", identified_by: "Identified by",
 };
 function fmtValue(key, v) {
   if (v === null || v === undefined) return "—";
@@ -415,6 +421,7 @@ function fmtValue(key, v) {
   if (key === "headwind_kt") return v < 0 ? `Tailwind ${nf0.format(-v)} kt` : v > 0 ? `Headwind ${nf0.format(v)} kt` : "Calm";
   if (key === "crosswind_kt") return v === 0 ? "None" : `${nf0.format(Math.abs(v))} kt from the ${v > 0 ? "right" : "left"}`;
   if (key === "speed_vs_threshold_kt") return `${v > 0 ? "+" : ""}${nf0.format(v)} kt`;
+  if (key === "runway_slope_pct") return `${v > 0 ? "+" : ""}${nf1.format(v)} % ${v > 0 ? "uphill" : v < 0 ? "downhill" : "level"}`;
   const units = [["_kg_h", "kg/h"], ["_fpm", "fpm"], ["_kt", "kt"], ["_ft", "ft"], ["_kg", "kg"], ["_nm", "nm"],
     ["_deg_s", "°/s"], ["_deg", "°"], ["_g", "g"], ["_pct", "%"], ["_m", "m"]];
   if (key.endsWith("_s") && !key.endsWith("_deg_s")) return dur(v);
@@ -529,7 +536,8 @@ function catSwatch(cat) {
 // ---------------------------------------------------------------------------
 function landingRating(rate, g) {
   if (!isNum(rate)) return null;
-  if (rate >= 600 || (isNum(g) && g >= 2.6)) return ["critical", "Hard landing"];
+  // Airbus LOAD<15> limits, as the parser's HARD_LANDING: above 9 ft/s (540 fpm) or 2.6 g.
+  if (rate > 540 || (isNum(g) && g > 2.6)) return ["critical", "Hard landing"];
   if (rate >= 400) return ["warning", "Firm landing"];
   if (rate >= 200) return ["good", "Normal landing"];
   return ["good", "Smooth landing"];
@@ -550,7 +558,14 @@ function renderHeader() {
   if (ga) badges.push(badge("warning", `${ga} go-around${ga > 1 ? "s" : ""}`));
   if (unstable) badges.push(badge("warning", `${unstable} unstable gate${unstable > 1 ? "s" : ""}`));
   const div = first("DIVERSION");
-  if (div) badges.push(badge("warning", div.details.landed_at_icao ? `Diverted to ${div.details.landed_at_icao}` : "Diverted"));
+  if (div) {
+    const dd = div.details, where = [dd.landed_at_icao, dd.landed_at_runway ? `runway ${dd.landed_at_runway}` : ""].filter(Boolean).join(" ");
+    badges.push(badge("warning", where ? `Diverted to ${where}` : "Diverted"));
+  }
+  const place = (icao, rwy) => [icao, rwy].filter(Boolean).join(" ");
+  const from = place(lift?.details?.takeoff_airport_icao, lift?.details?.takeoff_runway);
+  const to = place(td?.details?.landing_airport_icao, td?.details?.landing_runway);
+  const route = from || to ? `${from || "?"} → ${to || "?"}` : "";
   if (first("OVERWEIGHT_TAKEOFF")) badges.push(badge("critical", "Overweight takeoff"));
   if (first("OVERWEIGHT_LANDING")) badges.push(badge("warning", "Overweight landing"));
   if (first("TAKEOFF_FUEL_BELOW_MINIMUM")) badges.push(badge("warning", "Takeoff fuel below minimum"));
@@ -562,6 +577,7 @@ function renderHeader() {
       <div class="title">${esc(title)}</div>
       <div class="meta">
         <span>${date}</span>
+        ${route ? `<span title="Airport and runway used">${esc(route)}</span>` : ""}
         ${lift ? `<span>Departed ${hhmm(lift.t)}Z</span>` : ""}
         ${td ? `<span>Landed ${hhmm(td.t)}Z</span>` : ""}
         <span>${ev.length} events</span>
@@ -621,7 +637,17 @@ function renderInsights() {
   else if (isNum(L.headwind_kt) && L.headwind_kt <= -10) tStatus = badge("warning", "Strong tailwind");
   else if (lift) tStatus = badge("good", "Airborne");
   const rate = L.rotation_rate_deg_s;
+  // Runway used against the planned one; "planned" source = the database couldn't tell.
+  const runwayRow = (d, kind) => {
+    const used = d[`${kind}_runway`], planned = d[`planned_${kind}_runway`], icao = d[`${kind}_airport_icao`];
+    if (!(`${kind}_runway` in d)) return "";
+    const hints = [];
+    if (planned) hints.push(used && d[`planned_${kind}_runway_used`] === false ? `Planned ${planned} - not used` : `Planned ${planned}`);
+    if (d[`${kind}_runway_source`] === "planned") hints.push("taken from the plan");
+    return row("Runway", esc([icao, used || "—"].filter(Boolean).join(" ")), hints.join(" · "));
+  };
   const takeoff = card("Takeoff", tStatus, lift ? [
+    runwayRow(L, "takeoff"),
     row("Liftoff speed", `${num(lift.ias)} kt`, `GS ${num(lift.gs)} kt`),
     dRow(L, "rotation_ias_kt"),
     "rotation_rate_deg_s" in L ? row("Rotation rate", esc(fmtValue("rotation_rate_deg_s", rate)),
@@ -672,8 +698,17 @@ function renderInsights() {
   // The parser's HARD_LANDING event wins: it uses the lower limits for an overweight landing.
   const rating = !td ? null : all("HARD_LANDING").length ? ["critical", "Hard landing"]
     : landingRating(D.touchdown_descent_rate_fpm, D.touchdown_peak_g);
+  const dv = first("DIVERSION")?.details;
   const landing = card("Landing", rating ? badge(rating[0], rating[1]) : "", td ? [
-    row("Touchdown rate", esc(fmtValue("touchdown_descent_rate_fpm", D.touchdown_descent_rate_fpm))),
+    runwayRow(D, "landing"),
+    dv ? row("Diverted", esc([dv.landed_at_icao, dv.landed_at_name].filter(Boolean).join(" - ") || "Unknown airport"),
+      `${fmtValue("landed_at", dv.landed_at)} · planned ${dv.planned_destination || "?"}${isNum(dv.distance_from_destination_nm) ? `, ${nf0.format(dv.distance_from_destination_nm)} nm away` : ""}`) : "",
+    row("Touchdown rate", esc(fmtValue("touchdown_descent_rate_fpm", D.touchdown_descent_rate_fpm)),
+      D.touchdown_rate_source && D.touchdown_rate_source !== "sim_touchdown_velocity"
+        ? `from ${fmtValue("touchdown_rate_source", D.touchdown_rate_source)}` : "into the runway surface"),
+    "touchdown_vertical_speed_fpm" in D ? row("Vertical speed at touchdown",
+      esc(fmtValue("touchdown_vertical_speed_fpm", D.touchdown_vertical_speed_fpm)), "as most landing-rate tools show") : "",
+    "runway_slope_pct" in D ? dRow(D, "runway_slope_pct") : "",
     dRow(D, "touchdown_peak_g"),
     row("Touchdown speed", `${num(td.ias)} kt`, `GS ${num(td.gs)} kt`),
     dRow(D, "pitch_deg", "Pitch"), dRow(D, "bank_deg", "Bank"), dRow(D, "bounce_count"),

@@ -13,8 +13,11 @@ Aerologger\
     msfs_telemetry_logger.py            the logger
     process_telemetry.py                raw log -> cleaned telemetry CSV
     parse_events.py                     raw log -> flight events CSV + report
+    airport_database.py                 which airport and runway a takeoff / landing used (for the events)
     flight_summary.py                   flight -> summary row, uploaded to Supabase
+  database\                             OurAirports airports.csv, runways.csv... (+ airport_index.sqlite, built on first use)
   tools\events_viewer.html              open an events CSV in the browser
+  tools\scenario_tests.py               checks the processors on the recorded flights and edited copies
   docs\                                 telemetry list, event rules and schema, Supabase summary spec
   StreamDeckPlugin\                     Stream Deck start/stop + status keys
   dummy_data\                           earlier test flights (old layout) and their outputs - not in git
@@ -68,8 +71,8 @@ extra sample straight away, so those moments are recorded to the frame, not at t
 `telemetry_logger.log` (same folder) keeps the full technical detail.
 
 ## Flight summary on Supabase
-After the events, the logger runs `scripts\flight_summary.py`: it builds one row per flight (92 actual
-values - times, weights, fuel, cruise, takeoff, approach, landing, alerts; see
+After the events, the logger runs `scripts\flight_summary.py`: it builds one row per flight (96 values
+- times, weights, fuel, cruise, takeoff, approach, landing, alerts, planned and actual runways; see
 `docs/flight_summary_supabase.md`), saves it as `analysis\<key>_analysis.csv` and upserts it to the
 `flight_summary` table of the Supabase project **Aerologger**. Put the project's secret key in
 `supabase_settings.json` (project folder, never committed). Without a key or internet the
@@ -146,6 +149,20 @@ engine starts, flaps…) in the Supabase-ready format of `docs/eventscsv_schema.
 flight's `processed` folder. Detection rules are in `docs/event_rules.md`. To re-run by hand:
 `python scripts\parse_events.py <flightlog.csv>` and `python scripts\process_telemetry.py <flightlog.csv>`
 (no argument = every flight). `tools\events_viewer.html` shows an events CSV visually.
+
+**Airports and runways.** The takeoff and landing events name the airport and runway actually used
+(next to the planned runway), and a diversion names the airport and runway diverted to. They come
+from the OurAirports files in `database\`: the runway whose centreline the roll was on. The two CSV
+files are read once into `database\airport_index.sqlite`; after that a flight costs a few indexed
+lookups (milliseconds). The index is rebuilt by itself when a CSV file changes - to update the data,
+just replace the CSV files. Without the database the planned runway is used.
+
+**Accidental lever movements.** A lever or switch moved and put back within 5 s (60 s for the gear
+lever in the cruise, flaps above 20,000 ft, the parking brake in the air) is not an event; it is
+listed in the events report under `ignored_control_movements`.
+
+**Checking a change.** `python tools\scenario_tests.py` runs the processors on the recorded flights
+and on edited copies (gear slips, diversions, no database, refuelling) in a temporary folder.
 
 The logger window only shows the key moments (connected, `Logging....!`, saved). Full details,
 including every phase change, are in `telemetry_logger.log`.

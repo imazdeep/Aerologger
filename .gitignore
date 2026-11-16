@@ -20,5 +20,12 @@ __pycache__/
 Thumbs.db
 desktop.ini
 
+# Airport/runway lookup index, built from database/*.csv on first use
+database/airport_index.sqlite*
+
 # Supabase secret key - never commit
 supabase_settings.json
+
+# Airport/runway data - local only; database/DATABASE.md describes it
+database/*
+!database/DATABASE.md

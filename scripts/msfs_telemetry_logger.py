@@ -50,6 +50,7 @@ import ctypes
 import json
 import logging
 import math
+import operator
 import os
 import re
 import signal
@@ -160,8 +161,54 @@ def session_note(kind, message):
         log.exception("Couldn't write to %s", _session_log_path)
 
 
+def _running_process_names():
+    """Names of every running process (lower case), asked from Windows directly.
+
+    A snapshot of the process list takes about a millisecond; starting tasklist.exe
+    for the same answer took a few hundred - every 5 s while MSFS was still loading.
+    """
+    from ctypes import wintypes
+
+    class ProcessEntry(ctypes.Structure):          # PROCESSENTRY32W
+        _fields_ = [("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD),
+                    ("th32ProcessID", wintypes.DWORD), ("th32DefaultHeapID", ctypes.c_size_t),
+                    ("th32ModuleID", wintypes.DWORD), ("cntThreads", wintypes.DWORD),
+                    ("th32ParentProcessID", wintypes.DWORD), ("pcPriClassBase", wintypes.LONG),
+                    ("dwFlags", wintypes.DWORD), ("szExeFile", wintypes.WCHAR * 260)]
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    kernel32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+    for function in (kernel32.Process32FirstW, kernel32.Process32NextW):
+        function.restype = wintypes.BOOL
+        function.argtypes = [wintypes.HANDLE, ctypes.POINTER(ProcessEntry)]
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+
+    TH32CS_SNAPPROCESS, INVALID_HANDLE = 0x2, wintypes.HANDLE(-1).value
+    snapshot = kernel32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
+    if snapshot is None or snapshot == INVALID_HANDLE:
+        raise OSError(ctypes.get_last_error(), "couldn't list the running processes")
+    try:
+        entry = ProcessEntry()
+        entry.dwSize = ctypes.sizeof(ProcessEntry)
+        names = set()
+        more = kernel32.Process32FirstW(snapshot, ctypes.byref(entry))
+        while more:
+            names.add(entry.szExeFile.lower())
+            more = kernel32.Process32NextW(snapshot, ctypes.byref(entry))
+        return names
+    finally:
+        kernel32.CloseHandle(snapshot)
+
+
 def msfs_running():
     """Is Microsoft Flight Simulator running on this PC? (None if it can't be told.)"""
+    try:
+        names = _running_process_names()
+        if names:
+            return any(name.lower() in names for name in MSFS_PROCESS_NAMES)
+    except (OSError, AttributeError):
+        pass        # not Windows, or the process list couldn't be read: ask tasklist instead
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     try:
         listing = subprocess.run(["tasklist", "/NH", "/FO", "CSV"], capture_output=True, text=True,
@@ -501,18 +548,34 @@ def _rounder(decimals):
     return fmt
 
 
-def column_formatters(header):
-    """One formatter per CSV column, in header order (non-numbers pass through)."""
-    by_column = {}
+def column_decimals():
+    """{column: decimals} for every numeric CSV column (a number, "int" or "auto")."""
+    decimals = {}
     for field in TELEMETRY_FIELDS:
         if field.datatype == XYZ:
             for column in field_columns(field):
-                by_column[column] = _rounder(XYZ_DECIMALS)
+                decimals[column] = XYZ_DECIMALS
         elif field.datatype == FLOAT64:
-            decimals = DECIMALS_BY_COLUMN.get(field.column, DECIMALS_BY_UNIT.get(field.unit, 3))
-            by_column[field.column] = _rounder(decimals)
+            decimals[field.column] = DECIMALS_BY_COLUMN.get(field.column,
+                                                            DECIMALS_BY_UNIT.get(field.unit, 3))
+    return decimals
+
+
+def column_formatters(header):
+    """One formatter per CSV column, in header order (non-numbers pass through)."""
+    by_column = {column: _rounder(decimals) for column, decimals in column_decimals().items()}
     keep = lambda v: v
     return [by_column.get(column, keep) for column in header]
+
+
+JUST_FLOATS = frozenset([float])
+
+
+def _values_of(columns):
+    """A function giving a row's values for `columns` as a tuple, fetched in one C-level call."""
+    if len(columns) >= 2:
+        return operator.itemgetter(*columns)
+    return lambda row: tuple(row[column] for column in columns)   # itemgetter needs 2+ for a tuple
 
 
 # Message header SimConnect puts in front of every block of SimVar values.
@@ -680,6 +743,12 @@ GROUND_MODES = {STATIONARY, GROUND_MOVEMENT, TAKEOFF, LANDING_ROLLOUT, ARRIVAL_T
 HIGH_AIRBORNE_MODES = {CLIMB, CRUISE, DESCENT, LOWER_DESCENT, AIRBORNE_OTHER}
 
 
+# Column names the phase logic reads per engine / gear leg, built once (not per sample).
+N1_COLUMNS = tuple(f"engine_{i}_n1_pct" for i in range(1, 5))
+REVERSER_COLUMNS = tuple(f"turb_eng_reverse_nozzle_percent_{i}" for i in range(1, 5))
+GEAR_POSITION_COLUMNS = tuple(f"gear_position_{i}" for i in range(3))
+
+
 class HeldTimer:
     """Answers "has this condition been true, without a break, for N seconds?".
 
@@ -786,12 +855,12 @@ class FlightPhaseDetector:
         # Engines at takeoff power: at least two engines (or all of them, for a
         # single-engine aircraft) above 60% N1. TOGA: every engine at 85% or more.
         engine_count = int(min(max(s.get("number_of_engines", 2), 1), 4))
-        n1_values = [s.get(f"engine_{i}_n1_pct", 0.0) for i in range(1, engine_count + 1)]
+        n1_values = [s.get(column, 0.0) for column in N1_COLUMNS[:engine_count]]
         engines_at_power = sum(n1 > 60 for n1 in n1_values) >= min(2, engine_count)
         toga = all(n1 >= 85 for n1 in n1_values)
 
         # Gear: the handle is up and every leg is (nearly) fully retracted (0 = up, 1 = down).
-        gear_positions = [s.get(f"gear_position_{i}", 0) for i in range(3)]
+        gear_positions = [s.get(column, 0) for column in GEAR_POSITION_COLUMNS]
         gear_selected_down = s.get("gear_handle_position", 0) > 0.5
         gear_retracted = not gear_selected_down and all(p < 0.05 for p in gear_positions)
 
@@ -806,8 +875,7 @@ class FlightPhaseDetector:
                             or s.get("autopilot_approach_active", 0) > 0.5)
 
         # Reverse thrust also pushes N1 above 60%, so it must not look like a takeoff.
-        reversers_deployed = any(s.get(f"turb_eng_reverse_nozzle_percent_{i}", 0) > 5
-                                 for i in range(1, engine_count + 1))
+        reversers_deployed = any(s.get(column, 0) > 5 for column in REVERSER_COLUMNS[:engine_count])
 
         # Takeoff roll: fast with forward takeoff thrust. Plain "above 50 kt on
         # the ground" also counts, except during a landing rollout, where only
@@ -1061,14 +1129,59 @@ class FlightLogWriter:
         self.snapshot_path = logs / f"{self.key}{SNAPSHOT_SUFFIX}"
         self.header = header
         self._formatted = list(zip(header, column_formatters(header)))
+        self._shape = None             # the row keys the quick route below was built for
         self.rows_written = 0
         self._file = open(self.path, "w", newline="", encoding="utf-8", buffering=1 << 16)
         self._csv = csv.writer(self._file)
         self._csv.writerow(header)
         self._last_flush = time.monotonic()
 
+    def _plan(self, row):
+        """Prepare the quick route for rows with these keys.
+
+        Formatting a row one cell at a time (150 small Python calls) was most of
+        the logger's work. Instead the cells are fetched and rounded a group at a
+        time - all the 2-decimal ones, all the on/off ones... - and then put in
+        header order, each step a single C-level call. Worked out again only when
+        the keys change (another engine count, a SimVar the sim rejected).
+        """
+        decimals = column_decimals()
+        groups = {"round": [], "int": [], "auto": [], "keep": []}
+        for column in self.header:
+            if column in row:
+                kind = decimals.get(column, "keep")
+                groups[kind if kind in groups else "round"].append(column)
+        numeric = groups["round"] + groups["int"] + groups["auto"]
+        position = {column: i for i, column in enumerate(numeric + groups["keep"])}
+        blank = len(position)          # where write() puts the "" for columns the row doesn't have
+        self._digits = [decimals[column] for column in groups["round"]]
+        self._whole_from = len(groups["round"])
+        self._auto_from = self._whole_from + len(groups["int"])
+        self._numbers, self._kept = _values_of(numeric), _values_of(groups["keep"])
+        self._in_header_order = operator.itemgetter(*[position.get(column, blank)
+                                                      for column in self.header])
+        self._shape = tuple(row)
+
     def write(self, row):
-        self._csv.writerow([fmt(row.get(col, "")) for col, fmt in self._formatted])
+        if tuple(row) != self._shape:
+            self._plan(row)
+        line = None
+        numbers = self._numbers(row)
+        if JUST_FLOATS.issuperset(map(type, numbers)):     # always, for values from SimConnect
+            try:
+                cells = list(map(round, numbers[:self._whole_from], self._digits))
+                cells += map(int, numbers[self._whole_from:self._auto_from])
+                cells += [int(v) if v.is_integer() else round(v, 3)
+                          for v in numbers[self._auto_from:]]
+                cells += self._kept(row)
+                cells.append("")
+                line = self._in_header_order(cells)
+            except (ValueError, OverflowError):
+                pass                                       # NaN or infinity in an on/off column
+        if line is None:
+            # Something that isn't a plain number: format cell by cell.
+            line = [fmt(row.get(col, "")) for col, fmt in self._formatted]
+        self._csv.writerow(line)
         self.rows_written += 1
         now = time.monotonic()
         if now - self._last_flush >= 1.0:
@@ -1845,7 +1958,7 @@ class TelemetryLogger:
             self.mode = new_mode
         self.clock.received(new_mode, mode_changed, now)
         self.latest_sample = sample
-        self.write_row(dict(sample))
+        self.write_row(sample)         # the row is the sample itself, with the logger's columns added
 
     def write_row(self, row):
         row.update(self.state)

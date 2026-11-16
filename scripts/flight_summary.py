@@ -88,10 +88,12 @@ COLUMNS = [
     "alerts",
     "recording_started_utc", "recording_ended_utc", "recording_end_reason", "flight_completed",
     "data_complete", "rule_version",
+    "planned_takeoff_runway", "takeoff_runway", "planned_landing_runway", "landing_runway",
 ]
 TEXT_COLUMNS = {"flight_uuid", "flight_key", "flight_number", "flight_date_utc", "simbrief_plan_xml_url",
                 "simbrief_plan_pdf_url", "aircraft_title", "aircraft_type", "aircraft_registration",
-                "departure_icao", "arrival_icao", "off_block_utc", "takeoff_utc", "landing_utc", "on_block_utc",
+                "departure_icao", "arrival_icao", "planned_takeoff_runway", "takeoff_runway",
+                "planned_landing_runway", "landing_runway", "off_block_utc", "takeoff_utc", "landing_utc", "on_block_utc",
                 "takeoff_flaps", "landing_flaps", "recording_started_utc", "recording_ended_utc",
                 "recording_end_reason", "rule_version"}
 
@@ -106,10 +108,6 @@ def whole(value):
 
 def dec(value, places):
     return None if value is None or not math.isfinite(value) else pe.half_up(value, places)
-
-
-def as_float(text):
-    return pe.to_float(text) if isinstance(text, str) else text
 
 
 # =============================================================================
@@ -130,16 +128,12 @@ class Flight:
         self.events, self.report = self._events(new_layout)
 
         engines = int((self.snapshot.get("aircraft") or {}).get("number_of_engines") or 2)
-        self.samples, _ = pe.load_samples(self.log_path, engines)
+        # Values the event parser doesn't load, read in the same pass over the log.
+        self.extra = {c: [] for c in ("tas_kt", "mach", "pressure_altitude_ft", "static_air_temp_c")}
+        self.samples, _ = pe.load_samples(self.log_path, engines, extra=self.extra)
         pe.assign_heights(self.samples, self.plan)
         self.tl = pe.Timeline(self.samples)
         self.by_pc = {pe.iso_z(s.pc): s.i for s in self.samples if s.pc is not None}
-        # Values the event parser doesn't load.
-        self.extra = {c: [] for c in ("tas_kt", "mach", "pressure_altitude_ft", "static_air_temp_c")}
-        with open(self.log_path, newline="", encoding="utf-8") as f:
-            for row in csv.DictReader(f):
-                for c, values in self.extra.items():
-                    values.append(as_float(row.get(c)))
 
     def _events(self, new_layout):
         """Events and report: the saved ones if present, else parsed now."""
@@ -225,8 +219,11 @@ def build_summary(flight):
     session = snap.get("session") or {}
 
     out_ev = f.first("PUSHBACK_STARTED", "TAXI_OUT_STARTED")
-    roll_ev = f.first("TAKEOFF_ROLL_STARTED")
     lift_ev = f.first("LIFTOFF")
+    # The roll that led to the first liftoff - a rejected takeoff's roll comes before it.
+    rolls = [e for e in f.all("TAKEOFF_ROLL_STARTED")
+             if lift_ev is None or int(e["event_sequence"]) < int(lift_ev["event_sequence"])]
+    roll_ev = rolls[-1] if rolls else None
     td_ev = f.last("TOUCHDOWN")
     in_ev = f.last("TAXI_IN_ENDED") or f.last("PARKED_AT_GATE")
     toc_ev, tod_ev = f.first("TOC"), f.first("TOD")
@@ -253,14 +250,20 @@ def build_summary(flight):
     model = re.search(r"AC_MODEL_([A-Za-z0-9]+)", aircraft.get("model") or "")
     r["aircraft_type"] = model.group(1) if model else aircraft.get("model")
     r["aircraft_registration"] = aircraft.get("registration")
-    # 3. Route
+    # 3. Route - the airports and runways actually used (the events take them from the
+    # runway database, else from the plan); the planned runways next to them.
+    r["departure_icao"] = D(lift_ev, "takeoff_airport_icao")
+    r["arrival_icao"] = D(td_ev, "landing_airport_icao")
     if plan_used:
-        r["departure_icao"] = (simbrief.get("origin") or {}).get("icao")
+        r["departure_icao"] = (simbrief.get("origin") or {}).get("icao") or r["departure_icao"]
         r["diverted"] = div_ev is not None
-        if div_ev is not None:
-            r["arrival_icao"] = D(div_ev, "landed_at_icao")
-        elif td_ev is not None:
-            r["arrival_icao"] = (simbrief.get("destination") or {}).get("icao")
+        if td_ev is not None and r["arrival_icao"] is None:
+            r["arrival_icao"] = (D(div_ev, "landed_at_icao") if div_ev is not None
+                                 else (simbrief.get("destination") or {}).get("icao"))
+        r["planned_takeoff_runway"] = D(lift_ev, "planned_takeoff_runway")
+        r["planned_landing_runway"] = D(td_ev, "planned_landing_runway")
+    r["takeoff_runway"] = D(lift_ev, "takeoff_runway")
+    r["landing_runway"] = D(td_ev, "landing_runway")
     if lift_ev:
         r["takeoff_latitude"], r["takeoff_longitude"] = float(lift_ev["latitude"]), float(lift_ev["longitude"])
     if td_ev:

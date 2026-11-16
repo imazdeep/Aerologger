@@ -11,13 +11,14 @@
   free-tier storage, compute and request limits untouched in practice.
 - **Actual data only — but an actual for every planned value.** Nothing planned is copied
   (estimated weights, planned fuel, scheduled times, V-speeds…): it already lives in the SimBrief
-  plan each row links to. Instead, every time, weight and fuel figure in the plan has an actual
+  plan each row links to. The one exception is the two planned runways (columns 93 and 95), kept
+  next to the runways actually used. Instead, every time, weight and fuel figure in the plan has an actual
   counterpart measured the same way, so the two can be compared side by side
   (see [Plan ↔ actual coverage](#plan--actual-coverage)).
 - **Times are records, not judgements.** Actual off-block / takeoff / landing / on-block times are
   stored as they happened. There are no "late", "early" or delay fields.
 - **Unknown is `null`, never zero.** For example a `NAV0000` flight (no matching SimBrief plan) has
-  no plan links and no airport codes.
+  no plan links and no planned runways; its airports and runways come from the runway database.
 - **Same row, two places.** The logger writes the row to
   `<flight>\analysis\<key>_analysis.csv` (same columns, same order as below) and upserts it to
   Supabase. Re-uploading the same flight replaces the row (keyed on `flight_uuid`), so it is
@@ -31,7 +32,7 @@
 | Brake release | Takeoff-roll onset (`TAKEOFF_ROLL_STARTED`): takeoff thrust set and rolling. SimBrief's takeoff weight and takeoff fuel are at this point. |
 | Takeoff (OFF) | `LIFTOFF` (wheels off) of the flight's first takeoff. |
 | Landing (ON) | `TOUCHDOWN` (first contact) of the flight's last landing. |
-| On-blocks (IN) | Stopped at the stand: `TAXI_IN_ENDED` (parking brake set, engines running), else `PARKED_AT_GATE`. |
+| On-blocks (IN) | Stopped at the stand: `TAXI_IN_ENDED` (the brake-set stop where the engines were then shut down; a stop the aircraft moved on from doesn't count), else `PARKED_AT_GATE`. |
 | Airborne | Liftoff → touchdown, summed over all legs (touch-and-goes). |
 | Cruise | Top of climb (`TOC`) → top of descent (`TOD`). |
 | Height above runway | MSL altitude minus the runway elevation measured from the log (see the event rules). |
@@ -65,8 +66,8 @@
 
 | # | Column | Type | Unit | Example | Source / rule |
 | --- | --- | --- | --- | --- | --- |
-| 10 | `departure_icao` | `text` | — | `KLAS` | The plan's origin — the logger only keeps a plan whose departure airport the aircraft was at (≤ 10 nm). `null` for `NAV0000`. |
-| 11 | `arrival_icao` | `text` | — | `KVGT` | Airport actually landed at: the plan's destination if within 5 nm of it, else the alternate / origin if within 5 nm of those, else `null` (unknown airport). |
+| 10 | `departure_icao` | `text` | — | `KLAS` | The plan's origin — the logger only keeps a plan whose departure airport the aircraft was at (≤ 10 nm). Without a plan (`NAV0000`): `LIFTOFF.takeoff_airport_icao`, the airport of the runway used (runway database); `null` if it can't be told. |
+| 11 | `arrival_icao` | `text` | — | `KVGT` | Airport actually landed at: `TOUCHDOWN.landing_airport_icao` of the last landing — the airport of the runway landed on (runway database), also after a diversion; else the plan's destination (or the `DIVERSION` event's `landed_at_icao`); `null` = unknown airport. |
 | 12 | `diverted` | `boolean` | — | `false` | `true` when a `DIVERSION` event exists; `null` without a plan. |
 | 13 | `takeoff_latitude` | `double precision` | deg | `36.076426` | `LIFTOFF` position. |
 | 14 | `takeoff_longitude` | `double precision` | deg | `-115.127030` | `LIFTOFF` position. |
@@ -106,7 +107,7 @@
 | --- | --- | --- | --- | --- | --- |
 | 34 | `off_block_fuel_kg` | `integer` | kg | `4992` | Fuel on board at off-blocks (raw) — SimBrief's ramp/block fuel point. |
 | 35 | `taxi_out_fuel_kg` | `integer` | kg | `68` | `off_block_fuel_kg − takeoff_fuel_kg` (taxi and pushback, APU included). |
-| 36 | `takeoff_fuel_kg` | `integer` | kg | `4924` | Fuel on board at brake release (raw). |
+| 36 | `takeoff_fuel_kg` | `integer` | kg | `4924` | Fuel on board at brake release (raw), for the roll that led to the liftoff. |
 | 37 | `trip_fuel_kg` | `integer` | kg | `1633` | Brake release → last touchdown (`FLIGHT_COMPLETED.trip_fuel_kg`). |
 | 38 | `landing_fuel_kg` | `integer` | kg | `3291` | `TOUCHDOWN.landing_fuel_kg`. |
 | 39 | `taxi_in_fuel_kg` | `integer` | kg | `101` | `landing_fuel_kg − on_block_fuel_kg`. |
@@ -165,7 +166,7 @@
 | 72 | `landing_headwind_kt` | `integer` | kt | `13` | `TOUCHDOWN.headwind_kt`. |
 | 73 | `landing_crosswind_kt` | `integer` | kt | `-2` | `TOUCHDOWN.crosswind_kt`. |
 | 74 | `landing_flaps` | `text` | — | `FULL` | `TOUCHDOWN.landing_flaps`. |
-| 75 | `touchdown_rate_fpm` | `integer` | ft/min | `463` | `TOUCHDOWN.touchdown_descent_rate_fpm`. |
+| 75 | `touchdown_rate_fpm` | `integer` | ft/min | `463` | `TOUCHDOWN.touchdown_descent_rate_fpm`: the speed the aircraft met the runway at, perpendicular to its surface (sim touchdown velocity), so the runway's slope counts. Landing-rate tools such as vAMSYS Pegasus show the vertical speed instead (`TOUCHDOWN.touchdown_vertical_speed_fpm` in the events). |
 | 76 | `touchdown_peak_g` | `real` | g | `2.16` | `TOUCHDOWN.touchdown_peak_g`. |
 | 77 | `touchdown_ias_kt` | `integer` | kt | `123` | `TOUCHDOWN` IAS. |
 | 78 | `touchdown_pitch_deg` | `real` | ° | `3.2` | `TOUCHDOWN.pitch_deg`. |
@@ -192,8 +193,20 @@
 | 89 | `recording_end_reason` | `text` | — | `stopped` | snapshot `session.end_reason`: `stopped`, `sim_closed`, `connection_lost`. |
 | 90 | `flight_completed` | `boolean` | — | `true` | A `FLIGHT_COMPLETED` event exists (parked, engines and beacon off). |
 | 91 | `data_complete` | `boolean` | — | `true` | Events report `export_complete` and the consistency checks below pass. |
-| 92 | `rule_version` | `text` | — | `3.2` | Events report `rule_version` — which detection rules produced the values. |
-| 93 | `uploaded_at` | `timestamptz` | — | `2026-10-28T20:43:10Z` | Set by Supabase on insert/update (`default now()`); not in the local CSV. |
+| 92 | `rule_version` | `text` | — | `3.5` | Events report `rule_version` — which detection rules produced the values. |
+
+## 13. Runways (planned and actual)
+
+Added with rule version 3.5, after the columns above (so in the table and the CSV they come last).
+
+| # | Column | Type | Unit | Example | Source / rule |
+| --- | --- | --- | --- | --- | --- |
+| 93 | `planned_takeoff_runway` | `text` | — | `08L` | `LIFTOFF.planned_takeoff_runway` — the SimBrief plan's takeoff runway. `null` without a plan. |
+| 94 | `takeoff_runway` | `text` | — | `08L` | `LIFTOFF.takeoff_runway` — the runway actually used: the one in `database/runways.csv` whose centreline the takeoff roll was on; if that can't be told, the planned runway (unless the roll heading rules it out); else `null`. |
+| 95 | `planned_landing_runway` | `text` | — | `34` | `TOUCHDOWN.planned_landing_runway` — the plan's landing runway at the destination. `null` without a plan. |
+| 96 | `landing_runway` | `text` | — | `34` | `TOUCHDOWN.landing_runway` of the last landing — the runway actually landed on, found the same way (at whichever airport, also after a diversion). |
+
+| 97 | `uploaded_at` | `timestamptz` | — | `2026-10-28T20:43:10Z` | Set by Supabase on insert/update (`default now()`); not in the local CSV. |
 
 ---
 
@@ -289,7 +302,7 @@ themselves stay in the plan (columns 5–6).
 
 | SimBrief field | Planned meaning | Actual column |
 | --- | --- | --- |
-| `conditions/planned_runway`, `runway/true_course` | Runway | 53 `takeoff_heading_true_deg` (runway identifiers aren't stored — parallel runways can't be told apart) |
+| `conditions/planned_runway`, `runway/true_course` | Runway | 94 `takeoff_runway` (planned: 93), 53 `takeoff_heading_true_deg` |
 | `conditions/temperature` | Temperature | 54 `takeoff_oat_c` |
 | `conditions/wind_direction`, `wind_speed`, `runway/headwind_component`, `crosswind_component` | Wind | 55 `takeoff_headwind_kt`, 56 `takeoff_crosswind_kt` |
 | `runway/flap_setting` | Flaps | 57 `takeoff_flaps` |
@@ -305,7 +318,7 @@ themselves stay in the plan (columns 5–6).
 
 | SimBrief field | Planned meaning | Actual column |
 | --- | --- | --- |
-| `conditions/planned_runway`, `runway/true_course` | Runway | 70 `landing_heading_true_deg` |
+| `conditions/planned_runway`, `runway/true_course` | Runway | 96 `landing_runway` (planned: 95), 70 `landing_heading_true_deg` |
 | `conditions/temperature` | Temperature | 71 `landing_oat_c` |
 | `conditions/wind_*`, `runway/headwind_component`, `crosswind_component` | Wind | 72 `landing_headwind_kt`, 73 `landing_crosswind_kt` |
 | `conditions/flap_setting` | Flaps | 74 `landing_flaps` |
@@ -332,7 +345,6 @@ themselves stay in the plan (columns 5–6).
 | Any planned value | Already in the SimBrief plan linked by columns 5–6. |
 | Late/early/delay flags | Times are kept as records only. |
 | Telemetry, events, map track, flight-plan XML | Stay on this PC; served to the tablet over the local network. |
-| Runway identifiers | Without runway threshold positions, parallel runways (26L/26R) can't be told apart; the runway heading is stored instead (53, 70). |
 
 ## Supabase table (draft)
 
@@ -442,12 +454,28 @@ create table public.flight_summary (
   flight_completed               boolean,
   data_complete                  boolean,
   rule_version                   text,
-  uploaded_at                    timestamptz not null default now()
+  uploaded_at                    timestamptz not null default now(),
+  -- 13. Runways (added with rule version 3.5)
+  planned_takeoff_runway         text,
+  takeoff_runway                 text,
+  planned_landing_runway         text,
+  landing_runway                 text
 );
 
 -- Only this PC writes (service key kept in a local settings file, never in the code);
 -- reads can be opened up later with a policy.
 alter table public.flight_summary enable row level security;
+```
+
+The four runway columns were added to the code with rule version 3.5. On a table created before that,
+run this once (SQL editor) - until then an upload answers "column not found" and the flight stays pending:
+
+```sql
+alter table public.flight_summary
+  add column if not exists planned_takeoff_runway text,
+  add column if not exists takeoff_runway         text,
+  add column if not exists planned_landing_runway text,
+  add column if not exists landing_runway         text;
 ```
 
 ## How it runs
