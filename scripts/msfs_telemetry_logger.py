@@ -82,9 +82,13 @@ LOG_DIRECTORY = r"C:\Users\mazde\Documents\Aerologger"
 # plan. If it can't be fetched, or the aircraft isn't within
 # PLAN_MAX_DISTANCE_NM of the plan's departure airport (an old plan), the
 # flight is recorded as DEFAULT_FLIGHT_NUMBER and no plan is downloaded.
+# Recording started in the air: the plan counts if the aircraft is within
+# PLAN_ROUTE_CORRIDOR_NM of the direct route (departure + destination distance
+# at most the direct distance plus this).
 SIMBRIEF_USER_ID = "1149288"
 SIMBRIEF_TIMEOUT_SECONDS = 10
 PLAN_MAX_DISTANCE_NM = 10
+PLAN_ROUTE_CORRIDOR_NM = 50
 DEFAULT_FLIGHT_NUMBER = "NAV0000"
 
 # When the recording stops, run the telemetry processor and the event parser
@@ -1260,6 +1264,7 @@ def fetch_simbrief_plan():
                    "latitude_deg": coordinate(origin, "pos_lat"), "longitude_deg": coordinate(origin, "pos_long"),
                    "runway": origin.get("plan_rwy"), "runway_elevation_ft": runway_elevation("takeoff", origin)},
         "destination": {"icao": dest.get("icao_code"), "name": dest.get("name"),
+                        "latitude_deg": coordinate(dest, "pos_lat"), "longitude_deg": coordinate(dest, "pos_long"),
                         "runway": dest.get("plan_rwy"),
                         "runway_elevation_ft": runway_elevation("landing", dest)},
         "route": general.get("route"),
@@ -1274,18 +1279,33 @@ def fetch_simbrief_plan():
     }
 
 
-def choose_flight_number(plan, latitude, longitude):
+def choose_flight_number(plan, latitude, longitude, airborne=False):
     """(flight number, plan) - the plan's number only if the aircraft is at its
-    departure airport; otherwise DEFAULT_FLIGHT_NUMBER and why."""
+    departure airport (or, recording started in the air, on its way along the
+    route); otherwise DEFAULT_FLIGHT_NUMBER and why."""
     if plan.get("status") != "ok":
         return DEFAULT_FLIGHT_NUMBER, plan
-    origin = plan["origin"]
+    origin, dest = plan["origin"], plan.get("destination") or {}
     if None in (latitude, longitude, origin.get("latitude_deg"), origin.get("longitude_deg")):
         plan.update(plan_matches_aircraft=False, reason="aircraft or departure position unknown")
         return DEFAULT_FLIGHT_NUMBER, plan
     distance = _distance_nm(latitude, longitude, origin["latitude_deg"], origin["longitude_deg"])
     plan["aircraft_distance_from_origin_nm"] = round(distance, 1)
+    plan["recording_started_airborne"] = airborne
     plan["plan_matches_aircraft"] = distance <= PLAN_MAX_DISTANCE_NM
+    if not plan["plan_matches_aircraft"] and airborne \
+            and None not in (dest.get("latitude_deg"), dest.get("longitude_deg")):
+        # Started in the air (e.g. after takeoff): on the route between the two airports?
+        to_dest = _distance_nm(latitude, longitude, dest["latitude_deg"], dest["longitude_deg"])
+        direct = _distance_nm(origin["latitude_deg"], origin["longitude_deg"],
+                              dest["latitude_deg"], dest["longitude_deg"])
+        off_route = distance + to_dest - direct
+        plan["aircraft_off_route_nm"] = round(off_route, 1)
+        plan["plan_matches_aircraft"] = off_route <= PLAN_ROUTE_CORRIDOR_NM
+        if not plan["plan_matches_aircraft"]:
+            plan["reason"] = (f"recording started in the air {off_route:.0f} nm off the direct route "
+                              f"{origin.get('icao')}-{dest.get('icao')} - probably an old plan")
+            return DEFAULT_FLIGHT_NUMBER, plan
     if not plan["plan_matches_aircraft"]:
         plan["reason"] = (f"the aircraft is {distance:.0f} nm from the plan's departure "
                           f"{origin.get('icao')} - probably an old plan")
@@ -2000,7 +2020,8 @@ class TelemetryLogger:
         plan = self.plan_result or {"status": "unavailable", "reason": "SimBrief didn't answer in time"}
         first = self.pending_rows[0]
         started = datetime.fromisoformat(first["captured_at_utc"])
-        self.start_flight(plan, first.get("latitude_deg"), first.get("longitude_deg"), started)
+        self.start_flight(plan, first.get("latitude_deg"), first.get("longitude_deg"), started,
+                          airborne=(first.get("on_ground_state") or 0) < 0.5)
         for row in self.pending_rows:
             row["flight_id"] = self.flight_number
             self.writer.write(row)
@@ -2025,10 +2046,10 @@ class TelemetryLogger:
         else:
             say("Waiting for a flight to start in MSFS (the sim is in the main menu)...")
 
-    def start_flight(self, plan, latitude, longitude, started):
+    def start_flight(self, plan, latitude, longitude, started, airborne=False):
         """Work out the flight number from the SimBrief plan, create the flight's
         folders, and start saving the full flight plan in the background."""
-        self.flight_number, self.simbrief = choose_flight_number(plan, latitude, longitude)
+        self.flight_number, self.simbrief = choose_flight_number(plan, latitude, longitude, airborne)
         self.recording_started = started
         route = ""
         if self.flight_number == DEFAULT_FLIGHT_NUMBER:

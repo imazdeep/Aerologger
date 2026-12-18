@@ -1,6 +1,21 @@
 # Event rules
 
-**Rule version 3.5** — implemented by `scripts/parse_events.py` (`RULE_VERSION`). The parser reads the raw flight log (`flight_log_<start>.csv`) and its `flight_log_<start>.snapshot.json`, not the processed CSV, because the rules need values the processed CSV leaves out.
+**Rule version 3.6** — implemented by `scripts/parse_events.py` (`RULE_VERSION`). The parser reads the raw flight log (`flight_log_<start>.csv`) and its `flight_log_<start>.snapshot.json`, not the processed CSV, because the rules need values the processed CSV leaves out.
+
+## Rule version 3.6 — after the three test flights (Nov-Dec 2026)
+
+Checked against three test flights (Drive: Aerologger/Testflights): an iniBuilds A350 KIAH → KDFW (30 Nov), a Fenix A321 recorded from the climb (9 Dec), a Fenix A320 rejected takeoff at LFPG (18 Dec).
+
+| Item | Rule | Why |
+| --- | --- | --- |
+| Signals the aircraft doesn't drive | Checked once per flight before detection (`check_signals`); a signal that fails is **unknown** - no events from it, the reason in the report's `data_sources` and `unsupported_events`. **Engine fuel flow**: engines running but it never reads above 1 kg/h → not reported: fuel used comes from the fuel on board only, and no defuel is looked for while an engine runs. **APU RPM** (non-Fenix): the same non-zero value for a whole flight → not driven: no APU start/shutdown and no APU bleed. **APU bleed** (non-Fenix): counts only while the APU runs. **GPWS WARNING**: any reading other than 0 or 1 → the aircraft uses it for something else: no `GPWS_WARNING`. | The A350 reads engine fuel flow 0 and APU RPM 100 % all flight (APU never started) and GPWS WARNING 2 on a normal approach. That gave a 5,818 kg `DEFUELING` on the runway (the whole flight's burn), trip and block fuel 0, `APU_BLEED_ON` in the climb and two `GPWS_WARNING`s at 445 and 365 ft. |
+| `REJECTED_TAKEOFF` timing | At the **decision**: from N1 below 70 % back to where the spool-down began (every engine's N1 falling ≥ 0.5 %/s, at most 10 s earlier). | N1 takes ~3 s to spool down to 70 %: the event came after the ground spoilers and the A/THR disconnect it caused. |
+| `REJECTED_TAKEOFF` analysis | Details add, from decision to stop: `abort_ias_kt`, `abort_ground_speed_kt`, `peak_ias_kt`, `time_from_roll_start_s`, `distance_from_roll_start_m`, `time_to_idle_s` (N1 < 40 %), `ground_spoilers_deployed` / `time_to_spoilers_s`, `brakes_applied` / `time_to_brakes_s` (≥ 50 %), `max_brake_pct`, `rto_autobrake_signal` (true if REJECTED TAKEOFF BRAKES ACTIVE was seen, else null - the Fenix doesn't drive it), `reversers_used`, `reverse_duration_s`, `max_deceleration_kt_s`, `average_deceleration_kt_s`, `max_deceleration_g`, `came_to_stop`, `stopping_time_s`, `stopping_distance_m`, `total_distance_m`, `engine_failure_or_fire_at_abort`, `flaps`, the runway (`takeoff_airport_icao`, `takeoff_runway`, `takeoff_runway_source`) and, with a SimBrief plan, `planned_takeoff_runway`, `planned_runway_length_m`, `planned_v1_kt`, `abort_ias_vs_v1_kt`, `abort_below_v1`. The same list is in the report under `rejected_takeoffs`. | Asked for after the 18 Dec test. |
+| Phase after a rejected takeoff | Stays `takeoff_roll` until below 30 kt, then `taxi_out` (was `taxi_out` at once). | Reversers deployed at 108 kt were in the taxi-out. |
+| Recording started in the air | Above 1,500 ft over the departure runway at the first sample → no `INITIAL_CLIMB` (it wasn't observed). | Started at 10,800 ft in the climb, the event came at the first sample. |
+| Logger: SimBrief plan when started in the air | The 10 nm-from-departure check is for a start on the ground. Started in the air, the plan counts if the aircraft is within **50 nm** of the direct route (distance from departure + to destination ≤ direct distance + 50 nm). | Started 17 nm out of KSFO in the climb, the KSFO → KSMF plan was rejected and the flight became `NAV0000`. |
+
+Tested with `python tools/scenario_tests.py` (new: the three test flights, 11 checks). Earlier flights are unchanged by these rules unless they have a rejected takeoff, a recording started in the air or a non-standard signal.
 
 ## Rule version 3.5 — airports and runways from the database, accidental lever movements
 

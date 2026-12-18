@@ -62,7 +62,7 @@ FLIGHTS_DIRECTORY = Path.home() / "Documents" / "Aerologger"
 AIRPORT_DATABASE_DIRECTORY = PROJECT_DIR / "database"
 FLIGHT_LOG_SUFFIX = "_flightlog.csv"
 
-RULE_VERSION = "3.5"                 # docs/event_rules.md "Rule version"
+RULE_VERSION = "3.6"                 # docs/event_rules.md "Rule version"
 SCHEMA_VERSION = "events-csv-1.0"    # docs/eventscsv_schema.md "Proposed CSV header"
 
 RAW_LOG_PATTERN = "flight_log_*.csv"
@@ -172,7 +172,7 @@ EVENT_ORDER = {event_id: n for n, (event_id, _) in enumerate(EVENTS)}
 PHASE_AFTER = {
     "AIRCRAFT_READY": "preflight", "PUSHBACK_STARTED": "pushback", "PUSHBACK_ENDED": "preflight",
     "TAXI_OUT_STARTED": "taxi_out", "TAXI_OUT_ENDED": "takeoff_roll",
-    "TAKEOFF_ROLL_STARTED": "takeoff_roll", "REJECTED_TAKEOFF": "taxi_out",
+    "TAKEOFF_ROLL_STARTED": "takeoff_roll", "REJECTED_TAKEOFF": "takeoff_roll",
     "LIFTOFF": "initial_climb", "INITIAL_CLIMB": "initial_climb", "TOC": "cruise",
     "CRUISE": "cruise", "TOD": "descent", "DESCENT": "descent",
     "FINAL_APPROACH": "final_approach", "GO_AROUND": "go_around", "TOUCHDOWN": "landing_roll",
@@ -276,6 +276,11 @@ STOPPED_GS_KT = 0.5
 TAXI_IN_END_HOLD_S, PARKED_HOLD_S, COMPLETED_HOLD_S = 10.0, 10.0, 10.0
 MOVING_AGAIN_GS_KT, MOVING_AGAIN_HOLD_S = 3.0, 3.0
 REJECT_GS_KT, REJECT_N1_PCT, REJECT_HOLD_S = 30.0, 50.0, 3.0
+# The decision to reject: going back from N1 below TAKEOFF_N1_PCT to where the spool-down
+# began (every engine's N1 falling at least this fast), at most REJECT_LOOKBACK_S earlier.
+REJECT_SPOOL_DOWN_PCT_S, REJECT_LOOKBACK_S = 0.5, 10.0
+RTO_STOPPED_KT, RTO_ANALYSIS_MAX_S = 1.0, 180.0   # stopped below this; look this far ahead
+RTO_BRAKES_PCT, RTO_IDLE_N1_PCT = 50.0, 40.0
 EXCESSIVE_BANK_DEG, EXCESSIVE_BANK_CLEAR_DEG, EXCESSIVE_BANK_HOLD_S = 33.0, 30.0, 2.0
 # Refuelling / defuelling (instant EFB refuel or progressive, on any aircraft).
 # Engines only take fuel out, and fuel on board never wobbles up by more than
@@ -420,6 +425,7 @@ NUMERIC_COLUMNS = (
     "autopilot_approach_captured", "autopilot_glideslope_active", "apu_pct_rpm",
     "fenix_apu_avail_light", "fenix_apu_start_on", "bleed_air_apu", "fenix_apu_bleed", "plane_touchdown_normal_velocity",
     "gear_damage_by_speed", "overspeed_warning", "stall_warning", "gpws_warning",
+    "left_brake_position", "right_brake_position", "rejected_takeoff_brakes_active",
     "slew_active", "sim_rate", "pause_ex1", "absolute_time", "zulu_year", "zulu_month_of_year",
     "zulu_day_of_month", "zulu_time", "sampling_rate_hz", "acceleration_vertical_mps2",
     "aircraft_gross_weight_kg", "fuel_total_kg", "on_any_runway", "wind_direction_true_deg",
@@ -636,7 +642,8 @@ def load_flight_plan(log_path):
         for r in root.findall(f"tlr/{section}/runway"):
             if (r.findtext("identifier") or "").strip() == identifier:
                 values = {k: to_float(r.findtext(k)) for k in (
-                    "elevation", "true_course", "speeds_v1", "speeds_vr", "speeds_v2", "max_weight")}
+                    "elevation", "true_course", "speeds_v1", "speeds_vr", "speeds_v2", "max_weight",
+                    "length")}
                 values.update(identifier=identifier,
                               flap_setting=(r.findtext("flap_setting") or "").strip() or None)
                 return values
@@ -916,10 +923,78 @@ def build_sources(header, is_fenix):
 
 
 # =============================================================================
+# SIGNAL CHECKS - a SimVar the aircraft doesn't drive must not make events
+# =============================================================================
+
+FUEL_FLOW_REPORTED_KG_H = 1.0        # engines running but every reading at or below this: not driven
+SIGNAL_CHECK_MIN_SAMPLES = 20
+
+
+def engine_fuel_flow_reported(samples):
+    """False when the engines ran but their fuel flow never read above ~0 (not driven)."""
+    running = [s for s in samples if any_engine_running(s) is True]
+    flows = [f for f in map(total_fuel_flow, running) if f is not None]
+    return not (len(flows) >= SIGNAL_CHECK_MIN_SAMPLES and max(flows) <= FUEL_FLOW_REPORTED_KG_H)
+
+
+def check_signals(samples, sources, is_fenix):
+    """Mark signals this aircraft evidently doesn't drive as unknown, before detection.
+
+    Add-on aircraft leave some standard SimVars at a fixed value or use them for
+    something else (iniBuilds A350, 30 Nov 2026: engine fuel flow 0 all flight, APU
+    RPM 100% all flight with the APU never started, GPWS WARNING reading 2 on a
+    normal approach). Read as real, they make a defuel out of the fuel burn, an APU
+    bleed in the climb and GPWS warnings. Returns whether engine fuel flow is
+    reported; `sources` is updated in place (the reason goes into the report).
+    """
+    fuel_flow_reported = engine_fuel_flow_reported(samples)
+    sources["engine_fuel_flow"] = (
+        (total_fuel_flow, "engine_n_fuel_flow_kg_h (running engines only)") if fuel_flow_reported else
+        (None, "not reported - engine fuel flow read 0 all the time the engines ran: fuel used comes from "
+               "the fuel on board only, and no defuel is detected while an engine runs"))
+
+    # APU RPM stuck at one non-zero value through a whole flight (an APU that is really
+    # off reads 0; one that runs is started or stopped at some point).
+    if sources["apu_running"][0] is apu_from_rpm:
+        rpms = [s.apu_pct_rpm for s in samples if s.apu_pct_rpm is not None]
+        flew = any(s.on_ground is False for s in samples)
+        if (flew and len(rpms) >= SIGNAL_CHECK_MIN_SAMPLES and max(rpms) - min(rpms) < 0.5
+                and min(rpms) > APU_OFF_PCT):
+            sources["apu_running"] = (None, f"unknown - apu_pct_rpm stayed at {rpms[0]:g}% for the whole "
+                                            "flight: this aircraft doesn't drive it")
+
+    # APU bleed air needs a running APU (the Fenix bleed switch is verified on its own).
+    if not is_fenix and sources["apu_bleed"][0] is not None:
+        apu, bleed = sources["apu_running"][0], sources["apu_bleed"][0]
+        if apu is None:
+            sources["apu_bleed"] = (None, "unknown - bleed_air_apu can't be trusted without a known APU "
+                                          "state (see apu_running)")
+        else:
+            def apu_bleed(s, apu=apu, bleed=bleed):
+                on = bleed(s)
+                if on is not True:
+                    return on
+                running = apu(s)
+                return True if running is True else (False if running is False else None)
+            sources["apu_bleed"] = (apu_bleed, "bleed_air_apu, counted only while the APU runs "
+                                               "(apu_pct_rpm)")
+
+    # GPWS WARNING is on/off: any other reading means the aircraft uses it for something else.
+    if sources["gpws"][0] is not None:
+        odd = sorted({s.gpws_warning for s in samples
+                      if s.gpws_warning is not None and s.gpws_warning not in (0, 1)})
+        if odd:
+            sources["gpws"] = (None, "unknown - gpws_warning read " + ", ".join(f"{v:g}" for v in odd[:3])
+                                     + " (not a 0/1 warning state): this aircraft uses the SimVar for "
+                                       "something else")
+    return fuel_flow_reported
+
+
+# =============================================================================
 # TIMELINE - elapsed time, fuel, distance and averages between any two samples
 # =============================================================================
 
-def find_fuel_transfers(samples, burned, op_time):
+def find_fuel_transfers(samples, burned, op_time, fuel_flow_reported=True):
     """Refuelling and defuelling episodes in the fuel on board.
 
     `burned` is the cumulative integrated engine fuel flow (kg) and `op_time`
@@ -927,6 +1002,10 @@ def find_fuel_transfers(samples, burned, op_time):
     episode is {"kind", "start", "end", "kg"} (kg: + added, - removed, with the
     engine burn during the episode added back) and moved[k] is the fuel moved
     by episodes up to sample k (partial inside a progressive episode).
+
+    Without a fuel flow (`fuel_flow_reported` False) the burn can't be told from
+    fuel removed, so no defuel is looked for while an engine runs - nobody
+    defuels with the engines running.
     """
     valid = [s.i for s in samples if s.fuel_total_kg is not None and s.pc is not None]
     fob = lambda k: samples[k].fuel_total_kg
@@ -955,6 +1034,12 @@ def find_fuel_transfers(samples, burned, op_time):
     window, ep = deque(), None
     for k in valid:
         e = explained(k)
+        if not fuel_flow_reported and any_engine_running(samples[k]) is not False:
+            if ep is not None:
+                episodes.append(ep)
+                ep = None
+            window.clear()
+            continue
         if ep is None:
             while window and pc(k) - pc(window[0]) > DEFUEL_WINDOW_S:
                 window.popleft()
@@ -1001,7 +1086,7 @@ class Timeline:
     Fenix's fuel-flow SimVar reads about 20 % low in flight.
     """
 
-    def __init__(self, samples):
+    def __init__(self, samples, fuel_flow_reported=True):
         n = len(samples)
         self.fob = [s.fuel_total_kg for s in samples]
         self.fuel_methods = set()   # which fuel methods were used (for the report)
@@ -1020,7 +1105,7 @@ class Timeline:
             ff_a, ff_b = total_fuel_flow(a), total_fuel_flow(b)
             self.t[k] = self.t[k - 1] + dt
             self.gap[k] = self.gap[k - 1] + gap
-            fuel_bad = dt > 0 and (ff_a is None or ff_b is None)
+            fuel_bad = dt > 0 and (not fuel_flow_reported or ff_a is None or ff_b is None)
             self.fuel_gap[k] = self.fuel_gap[k - 1] + (1 if gap or fuel_bad else 0)
             self.fuel[k] = self.fuel[k - 1] + (0.0 if fuel_bad else (ff_a + ff_b) / 2 * dt / 3600)
             self.vs[k] = self.vs[k - 1] + ((a.vertical_speed_fpm or 0) + (b.vertical_speed_fpm or 0)) / 2 * dt
@@ -1030,7 +1115,7 @@ class Timeline:
             self.dist_gap[k] = self.dist_gap[k - 1] + (1 if gap or d_bad else 0)
             self.gap_count += gap
         # Refuelling/defuelling episodes and the fuel they moved (+ added, - removed).
-        self.transfers, self.moved = find_fuel_transfers(samples, self.fuel, self.t)
+        self.transfers, self.moved = find_fuel_transfers(samples, self.fuel, self.t, fuel_flow_reported)
 
     @staticmethod
     def _step(a, b):
@@ -1569,6 +1654,8 @@ class FlightEventDetector:
     def run(self):
         if self.samples and self.samples[0].on_ground is False:
             self.lifted = True         # recording began in flight: the liftoff wasn't observed
+            # Already above the initial-climb height: that moment wasn't observed either.
+            self.initial_climb_done = height_above_departure(self.samples[0]) >= INITIAL_CLIMB_HEIGHT_FT
         for i, s in enumerate(self.samples):
             self._update_state_changes(i, s)
             self._sequence(i, s)
@@ -1737,15 +1824,120 @@ class FlightEventDetector:
         rejected = gs < REJECT_GS_KT and all_n1(s, lambda n1: n1 < REJECT_N1_PCT)
         onset = h["reject"].update(rejected, i, t)
         if onset is not None:
-            abort = self.abort_start if self.abort_start is not None else onset
-            self.emit("REJECTED_TAKEOFF", abort, {
-                "peak_ground_speed_kt": half_up(self.peak_gs),
-                "rejected_roll_duration_s": self.op_seconds(self.roll_start, i),
-                "rejected_roll_distance_m": half_up(self._metres(self.roll_start, i))}, confirm=i)
+            abort = self._reject_decision(self.abort_start if self.abort_start is not None else onset)
+            details = {"peak_ground_speed_kt": half_up(self.peak_gs),
+                       "rejected_roll_duration_s": self.op_seconds(self.roll_start, i),
+                       "rejected_roll_distance_m": half_up(self._metres(self.roll_start, i))}
+            details.update(self._rejected_takeoff_analysis(self.roll_start, abort))
+            self.emit("REJECTED_TAKEOFF", abort, details, confirm=i)
             self.roll_start = None
             self.thrust_start = self.abort_start = None
             self.taxi_out_done = False   # a new taxi segment may follow
             h["reject"].reset()
+
+    def _reject_decision(self, below):
+        """The moment the thrust came back: N1 drops below TAKEOFF_N1_PCT seconds after the
+        levers go to idle (spool-down), so go back to where it started falling fast."""
+        samples, k = self.samples, below
+        start = samples[below].pc
+        while k > 0 and start is not None:
+            a, b = samples[k - 1], samples[k]
+            if a.pc is None or b.pc is None or start - a.pc > REJECT_LOOKBACK_S or a.on_ground is False:
+                break
+            dt = b.pc - a.pc
+            if dt <= 0:
+                k -= 1
+                continue
+            drops = [(getattr(a, f"engine_{e}_n1_pct"), getattr(b, f"engine_{e}_n1_pct")) for e in installed(a)]
+            if not drops or any(x is None or y is None or (x - y) / dt < REJECT_SPOOL_DOWN_PCT_S
+                                for x, y in drops):
+                break
+            k -= 1
+        return k
+
+    def _rejected_takeoff_analysis(self, roll, abort):
+        """What happened in a rejected takeoff, from the decision to the stop."""
+        samples, last = self.samples, len(self.samples) - 1
+        a = samples[abort]
+        first = lambda test, start=abort: next(
+            (k for k in range(start, last + 1)
+             if (self.tl.seconds(abort, k) or 0) <= RTO_ANALYSIS_MAX_S and test(samples[k])), None)
+        stop = first(lambda x: x.ground_speed_kt is not None and x.ground_speed_kt < RTO_STOPPED_KT)
+        end = stop if stop is not None else first(lambda x: x.ground_speed_kt is not None
+                                                  and x.ground_speed_kt < REJECT_GS_KT)
+        span = range(roll, (end if end is not None else abort) + 1)
+        after = lambda k: self.op_seconds(abort, k) if k is not None else None
+        idle = first(lambda x: all_n1(x, lambda n1: n1 < RTO_IDLE_N1_PCT))
+        spoilers = first(lambda x: spoilers_deployed(x) is True)
+        brakes = first(lambda x: max(x.left_brake_position or 0, x.right_brake_position or 0) >= RTO_BRAKES_PCT)
+        # Reverse thrust: from the first deployment after the decision until stowed again.
+        reverse, deployed = [], False
+        for k in range(abort, last + 1):
+            state = reversers_state(samples[k])
+            if state is True:
+                reverse.append(k)
+                deployed = True
+            elif deployed and state is False or (self.tl.seconds(abort, k) or 0) > RTO_ANALYSIS_MAX_S:
+                break
+        # Deceleration over one-second steps, abort -> stop.
+        decel, k0 = [], abort
+        for k in range(abort + 1, (end if end is not None else abort) + 1):
+            dt = self.tl.seconds(k0, k)
+            if dt is not None and dt >= 1.0:
+                g0, g1 = samples[k0].ground_speed_kt, samples[k].ground_speed_kt
+                if g0 is not None and g1 is not None:
+                    decel.append((g0 - g1) / dt)
+                k0 = k
+        peak_gs = max((samples[k].ground_speed_kt or 0) for k in span)
+        peak_ias = max((samples[k].ias_kt or 0) for k in span)
+        stopping_s = self.tl.seconds(abort, end) if end is not None else None
+        slowed = peak_gs - (samples[end].ground_speed_kt or 0) if end is not None else None
+        failed = [e for e in installed(a)
+                  if flag(getattr(a, f"eng_failed_{e}")) or flag(getattr(a, f"eng_on_fire_{e}"))
+                  or any_engine_running(a) is not None and flag(getattr(a, f"eng_combustion_{e}")) is False]
+        out = {
+            "abort_ias_kt": half_up(a.ias_kt), "abort_ground_speed_kt": half_up(a.ground_speed_kt),
+            "peak_ias_kt": half_up(peak_ias),
+            "time_from_roll_start_s": self.op_seconds(roll, abort),
+            "distance_from_roll_start_m": half_up(self._metres(roll, abort)),
+            "time_to_idle_s": after(idle),
+            "ground_spoilers_deployed": spoilers is not None,
+            "time_to_spoilers_s": after(spoilers),
+            "brakes_applied": brakes is not None,
+            "time_to_brakes_s": after(brakes),
+            "max_brake_pct": half_up(max((max(samples[k].left_brake_position or 0,
+                                               samples[k].right_brake_position or 0) for k in span), default=0)),
+            "rto_autobrake_signal": True if any(flag(samples[k].rejected_takeoff_brakes_active) for k in span)
+                                    else None,
+            "reversers_used": bool(reverse),
+            "reverse_duration_s": self.op_seconds(reverse[0], reverse[-1]) if reverse else None,
+            "max_deceleration_kt_s": half_up(max(decel), 1) if decel else None,
+            "average_deceleration_kt_s": half_up(slowed / stopping_s, 1) if slowed and stopping_s else None,
+            "max_deceleration_g": half_up(max(decel) * NM_TO_M / 3600 / STANDARD_GRAVITY, 2) if decel else None,
+            "came_to_stop": stop is not None,
+            "stopping_time_s": self.op_seconds(abort, end) if end is not None else None,
+            "stopping_distance_m": half_up(self._metres(abort, end)) if end is not None else None,
+            "total_distance_m": half_up(self._metres(roll, end)) if end is not None else None,
+            "engine_failure_or_fire_at_abort": failed or None,
+            "flaps": self._flaps_label(a),
+        }
+        heading = a.heading_true_deg
+        plan = self.plan
+        place = self._place(roll, abort, heading, plan["origin"] if plan else None,
+                            plan["takeoff"] if plan else None)
+        out.update({"takeoff_airport_icao": place["icao"], "takeoff_runway": place["runway"],
+                    "takeoff_runway_source": place["source"]})
+        if plan:
+            t = plan["takeoff"]
+            v1 = t.get("speeds_v1")
+            out.update({
+                "planned_takeoff_runway": t.get("identifier"),
+                "planned_runway_length_m": half_up(t["length"] * 0.3048) if t.get("length") else None,
+                "planned_v1_kt": half_up(v1),
+                "abort_ias_vs_v1_kt": half_up(a.ias_kt - v1) if a.ias_kt is not None and v1 else None,
+                "abort_below_v1": a.ias_kt < v1 if a.ias_kt is not None and v1 else None,
+            })
+        return out
 
     def _metres(self, a, b):
         nm = self.tl.distance_nm(a, b)
@@ -2875,9 +3067,14 @@ def refine_phase(phase, s):
 def assign_phases(events, samples):
     phase = initial_phase(samples[0]) if samples else "unknown"
     phases = []
+    rejecting = False      # a rejected takeoff stays in the takeoff roll until slowed to taxi speed
     for event in events:
         s = samples[event.onset]
         phase = refine_phase(phase, s)
+        if rejecting and (phase != "takeoff_roll" or (s.ground_speed_kt or 0) < REJECT_GS_KT):
+            phase = "taxi_out" if phase == "takeoff_roll" else phase
+            rejecting = False
+        rejecting = rejecting or event.event_id == "REJECTED_TAKEOFF"
         target = PHASE_AFTER.get(event.event_id)
         if target and not (event.event_id in ("TOD", "DESCENT") and phase not in DESCENT_PHASE_FROM):
             phase = target
@@ -2991,6 +3188,7 @@ def process(log_path):
     aircraft_cfg = ((snapshot or {}).get("aircraft") or {}).get("aircraft_cfg") or ""
     is_fenix = "fenix" in title.lower() or "fnx" in aircraft_cfg.lower()
     sources = build_sources(header, is_fenix)
+    fuel_flow_reported = check_signals(samples, sources, is_fenix)
 
     flight_uuid = (snapshot or {}).get("flight_uuid") or (snapshot or {}).get("session", {}).get("flight_uuid")
     derived_uuid = flight_uuid is None
@@ -3040,12 +3238,17 @@ def process(log_path):
         report["notes"].append("Parking brake unknown: pushback/taxi/park rules skip the brake "
                                "condition, and TAXI_IN_ENDED is placed at the start of the final stop.")
 
-    timeline = Timeline(samples)
+    timeline = Timeline(samples, fuel_flow_reported)
     report["ignored_control_movements"] = ignore_control_slips(samples, timeline, sources, is_fenix)
     airports = AirportDatabase(AIRPORT_DATABASE_DIRECTORY)
     detector = FlightEventDetector(samples, timeline, sources, plan, airports)
     events = detector.run() + lifecycle_events(samples, snapshot, sources, report)
     events.sort(key=lambda e: (e.onset, EVENT_ORDER[e.event_id]))
+    # Rejected takeoff analysis (also in the event's details), easy to find in the report.
+    report["rejected_takeoffs"] = [
+        {"sim_timestamp_utc": iso_z(samples[e.onset].sim) if samples[e.onset].sim else None,
+         "recorded_at_utc": iso_z(samples[e.onset].pc) if samples[e.onset].pc else None, **(e.details or {})}
+        for e in events if e.event_id == "REJECTED_TAKEOFF"]
     phases = assign_phases(events, samples)
     rows = build_rows(events, phases, samples, flight_uuid, report)
 

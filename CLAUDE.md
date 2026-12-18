@@ -46,6 +46,12 @@ Upload = PostgREST upsert on `flight_uuid`; failures leave `<key>_upload_pending
   if the runway can't be told from the database, the planned runway counts as the one used. A
   diversion names the airport and runway. Accidental lever movements (gear lever down in the cruise
   for under a minute, any lever back within 5 s) are not events - listed in the report instead.
+- Rule 3.6 (after the 3 Drive test flights, Aerologger/Testflights): signals an aircraft doesn't drive
+  are unknown, not events (iniBuilds A350: fuel flow 0, APU RPM stuck 100 %, GPWS WARNING = 2);
+  REJECTED_TAKEOFF at the thrust reduction with an RTO analysis in its details and the report;
+  no INITIAL_CLIMB when recording starts above it; logger accepts the SimBrief plan when started in
+  the air within 50 nm of the direct route. The test flights run in tools/scenario_tests.py
+  (Documents\Aerologger\<date>\<key>, or AEROLOGGER_TEST_FLIGHTS).
 - Events viewer: one self-contained HTML file (`tools/events_viewer.html`), Esri map tiles.
 - Future idea: local FastAPI backend for a tablet on the LAN.
 

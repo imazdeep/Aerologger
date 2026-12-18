@@ -13,11 +13,17 @@ Needs the test flights, which are not in git:
   * Documents\\Aerologger\\29-10-2026\\BAW9704_291020261806z   (EDDM -> LOWW, with SimBrief plan)
   * dummy_data\\flight_log_20261026_190156Z.csv              (KDCA -> KIAD)
   * dummy_data\\flight_log_20261027_194850Z.csv              (KLAS -> KVGT, go-around)
+  * the three test flights (Drive: Aerologger/Testflights), in Documents\\Aerologger\\<date>\\
+    or in the folder named by the AEROLOGGER_TEST_FLIGHTS environment variable:
+      BAW0085_301120261714z   iniBuilds A350 KIAH -> KDFW (fuel flow, APU and GPWS SimVars not driven)
+      NAV0000_091220262046z   Fenix A321, recording started in the climb
+      BAW3455_181220262113z   Fenix A320 LFPG, rejected takeoff
 A scenario whose flight is missing is skipped. Exit code 1 if any check fails.
 """
 
 import csv
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -27,12 +33,16 @@ from pathlib import Path
 PROJECT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT / "scripts"))
 import flight_summary as fs  # noqa: E402
+import msfs_telemetry_logger as logger  # noqa: E402
 import parse_events as pe  # noqa: E402
 
 LIVE = Path.home() / "Documents" / "Aerologger" / "29-10-2026" / "BAW9704_291020261806z"
 LIVE_KEY = "BAW9704_291020261806z"
 OLD_26 = PROJECT / "dummy_data" / "flight_log_20261026_190156Z.csv"
 OLD_27 = PROJECT / "dummy_data" / "flight_log_20261027_194850Z.csv"
+
+TEST_FLIGHTS = [Path(os.environ["AEROLOGGER_TEST_FLIGHTS"])] if os.environ.get("AEROLOGGER_TEST_FLIGHTS") \
+    else [Path.home() / "Documents" / "Aerologger"]
 
 results = []          # (ok, scenario, check)
 
@@ -113,6 +123,25 @@ def old_copy(folder, source, edit=None):
     if snapshot.is_file():
         shutil.copy(snapshot, folder)
     return folder / source.name
+
+
+def find_test_flight(key):
+    """The folder of a test flight (<root>/<key> or <root>/<date>/<key>), or None."""
+    for root in TEST_FLIGHTS:
+        for folder in [root / key, *root.glob(f"*/{key}")]:
+            if (folder / "logs" / f"{key}_flightlog.csv").is_file():
+                return folder
+    return None
+
+
+def flight_copy(folder, source, key):
+    """A copy of a flight's logs and SimBrief plan in `folder` (its outputs go there too)."""
+    flight = folder / key
+    shutil.copytree(source / "logs", flight / "logs")
+    (flight / "analysis").mkdir(parents=True)
+    for plan in (source / "analysis").glob("*_flightplan.xml"):
+        shutil.copy(plan, flight / "analysis")
+    return flight / "logs" / f"{key}_flightlog.csv"
 
 
 def plan_block(plan, tag, **values):
@@ -363,6 +392,76 @@ def summaries(tmp):
         check("scripts", f"{script} compiles", run.returncode == 0, run.stderr)
 
 
+def test_flights(tmp):
+    print("\nTest flights (Drive: Aerologger/Testflights)")
+    key = "BAW0085_301120261714z"
+    source = find_test_flight(key)
+    if source is None:
+        print(f"  skipped  {key}: not found")
+    else:
+        log = flight_copy(tmp / "a350", source, key)
+        p = Parsed(log)
+        sources = p.report["data_sources"]
+        check("a350", "A350: fuel burn is no DEFUELING, no APU bleed, no GPWS warning",
+              not any(p.count(e) for e in ("DEFUELING", "APU_BLEED_ON", "APU_BLEED_OFF", "GPWS_WARNING")), p.ids)
+        check("a350", "A350: fuel flow, APU and GPWS marked as not driven in the report",
+              sources["engine_fuel_flow"].startswith("not reported") and sources["apu_running"].startswith("unknown")
+              and sources["gpws"].startswith("unknown"), sources)
+        toc = p.one("TOC")
+        check("a350", "A350: climb fuel from the fuel on board (not 0)",
+              (toc.get("climb_fuel_used_kg") or 0) > 1000, toc)
+        row, problems = fs.build_summary(fs.Flight(log))
+        check("a350", "A350 summary: trip fuel ~5,500 kg, no alerts, data complete",
+              4500 < (row["trip_fuel_kg"] or 0) < 6500 and not row["alerts"] and row["data_complete"] is True,
+              (row["trip_fuel_kg"], row["alerts"], problems))
+
+    key = "NAV0000_091220262046z"
+    source = find_test_flight(key)
+    if source is None:
+        print(f"  skipped  {key}: not found")
+    else:
+        log = flight_copy(tmp / "airborne", source, key)
+        p = Parsed(log)
+        check("airborne", "started in the climb at 10,800 ft: no INITIAL_CLIMB, TOC and TOUCHDOWN found",
+              p.count("INITIAL_CLIMB") == 0 and p.count("TOC") == 1 and p.count("TOUCHDOWN") == 1, p.ids)
+        header, rows = read_log(log)
+        first = dict(zip(header, rows[0]))
+        plan = {"status": "ok", "flight_number": "LAN8555",
+                "origin": {"icao": "KSFO", "latitude_deg": 37.618806, "longitude_deg": -122.375417},
+                "destination": {"icao": "KSMF", "latitude_deg": 38.695417, "longitude_deg": -121.590778}}
+        number, _ = logger.choose_flight_number(dict(plan), float(first["latitude_deg"]),
+                                                float(first["longitude_deg"]), airborne=True)
+        check("airborne", "SimBrief KSFO-KSMF plan accepted for a recording started 17 nm out, airborne",
+              number == "LAN8555", number)
+        number, _ = logger.choose_flight_number(dict(plan), 34.0, -118.4, airborne=True)
+        check("airborne", "...but not one whose route is 500 nm away", number == logger.DEFAULT_FLIGHT_NUMBER, number)
+
+    key = "BAW3455_181220262113z"
+    source = find_test_flight(key)
+    if source is None:
+        print(f"  skipped  {key}: not found")
+    else:
+        p = Parsed(flight_copy(tmp / "rto", source, key))
+        rto = p.one("REJECTED_TAKEOFF")
+        order = [e for e in p.ids if e in ("REJECTED_TAKEOFF", "SPOILERS_DEPLOYED", "AUTOTHRUST_DISENGAGED",
+                                            "REVERSERS_DEPLOYED")]
+        check("rto", "one REJECTED_TAKEOFF, no LIFTOFF; timed before the spoilers, A/THR off and reversers",
+              p.count("REJECTED_TAKEOFF") == 1 and p.count("LIFTOFF") == 0
+              and order[:4] == ["REJECTED_TAKEOFF", "SPOILERS_DEPLOYED", "AUTOTHRUST_DISENGAGED",
+                                "REVERSERS_DEPLOYED"], order)
+        check("rto", "RTO analysis: ~121 kt, below V1 132, stopped, spoilers + brakes + reversers",
+              115 <= (rto.get("abort_ias_kt") or 0) <= 125 and rto.get("abort_below_v1") is True
+              and rto.get("planned_v1_kt") == 132 and rto.get("came_to_stop") is True
+              and rto.get("ground_spoilers_deployed") and rto.get("brakes_applied") and rto.get("reversers_used"),
+              rto)
+        phases = {row["event_id"]: row["flight_phase"] for row in p.rows}
+        check("rto", "deceleration stays in takeoff_roll, taxi_out once stopped",
+              (phases.get("REVERSERS_DEPLOYED"), phases.get("REVERSERS_STOWED")) == ("takeoff_roll", "taxi_out"),
+              phases)
+        check("rto", "report lists the rejected takeoff", len(p.report.get("rejected_takeoffs") or []) == 1,
+              p.report.get("rejected_takeoffs"))
+
+
 def main():
     have_live = (LIVE / "logs" / f"{LIVE_KEY}_flightlog.csv").is_file()
     saved_output = pe.OUTPUT_DIRECTORY
@@ -378,6 +477,7 @@ def main():
             else:
                 print(f"\nskipped: the 29 Oct flight isn't in {LIVE}")
             refuelling(tmp)
+            test_flights(tmp)
             if have_live:
                 summaries(tmp)
         finally:
