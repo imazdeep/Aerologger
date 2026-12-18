@@ -6,7 +6,6 @@ The sampling rate changes with the phase of flight.
 ## Project layout
 ```
 Aerologger\
-  Start_Logger.cmd, Stop_Logger.cmd     start / stop the logger
   supabase_settings.json                Supabase URL + secret key (not in git)
   requirements.txt
   scripts\
@@ -19,7 +18,7 @@ Aerologger\
   tools\events_viewer.html              open an events CSV in the browser
   tools\scenario_tests.py               checks the processors on the recorded flights and edited copies
   docs\                                 telemetry list, event rules and schema, Supabase summary spec
-  StreamDeckPlugin\                     Stream Deck start/stop + status keys
+  StreamDeckPlugin\                     Stream Deck start/stop + status keys (how the logger is run)
   dummy_data\                           earlier test flights (old layout) and their outputs - not in git
   control\                              runtime lock/stop files (not in git)
 ```
@@ -31,11 +30,13 @@ Aerologger\
    `Documents\Aerologger`) and `SIMBRIEF_USER_ID` (your SimBrief pilot ID).
 
 ## Use
-- **Start:** the Stream Deck key (see `StreamDeckPlugin/`) or `Start_Logger.cmd`, **with MSFS running**.
+- **Start:** the Stream Deck key (see `StreamDeckPlugin/`), **with MSFS running**. The logger runs in
+  the background with `pythonw.exe` - no window opens, so there is nothing to close by mistake.
+  (By hand: `python scripts\msfs_telemetry_logger.py`.)
   If MSFS isn't running the logger quits straight away (nothing recorded or processed) and the
   Stream Deck shows **NO MSFS**. If MSFS is still in the main menu it waits for a flight to start
   (Stream Deck: **WAITING for a flight**) and records only while a flight is running.
-- **Stop:** the Stream Deck key (press twice), `Stop_Logger.cmd`, or Ctrl+C in the logger window.
+- **Stop:** the Stream Deck key (press twice) - or Ctrl+C when it was started by hand.
 
 When a flight is running the logger:
 1. fetches your latest **SimBrief** plan in the background for the flight number (e.g. `BAW9738`) -
@@ -48,8 +49,8 @@ When a flight is running the logger:
 
 Every row carries the flight number (`flight_id`), so stopping is an instant rename, then the
 **telemetry processor, event parser and flight summary (uploaded to Supabase) run automatically**
-(`PROCESS_AFTER_STOP`) - whichever way it was stopped (Stream Deck, `Stop_Logger.cmd`, Ctrl+C). If the window was
-closed or the PC crashed, the next start finishes and processes the leftover recording. If MSFS
+(`PROCESS_AFTER_STOP`) - whichever way it was stopped (Stream Deck or Ctrl+C). If the logger was
+killed or the PC crashed, the next start finishes and processes the leftover recording. If MSFS
 closes or crashes during a flight, the flight is saved and processed straight away.
 
 Numbers are written at sensible precision (e.g. latitude/longitude 7 decimals ≈ 1 cm, angles 3,

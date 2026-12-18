@@ -48,6 +48,7 @@ older logs in dummy_data, to dummy_data/processed (`<raw log name>_processed.csv
 import argparse
 import csv
 import hashlib
+import json
 import math
 import os
 import sys
@@ -254,9 +255,26 @@ def both_sides(left, right):
     return read
 
 
-def engine_count(row):
+def engine_count(row, default):
+    """Engines the aircraft has. Older logs carry it on every row; newer ones only
+    in the snapshot (`default`), as it never changes during a flight."""
     count = number(row, "number_of_engines")
+    if count is None:
+        count = default
     return 4 if count is None else int(min(max(count, 0), 4))
+
+
+def snapshot_engine_count(raw_path):
+    """NUMBER OF ENGINES from the flight's <key>_snapshot.json, or None."""
+    if not (raw_path.name.endswith(FLIGHT_LOG_SUFFIX) and raw_path.parent.name == "logs"):
+        return None
+    key = raw_path.name[:-len(FLIGHT_LOG_SUFFIX)]
+    try:
+        with open(raw_path.with_name(f"{key}_snapshot.json"), encoding="utf-8") as f:
+            count = (json.load(f).get("aircraft") or {}).get("number_of_engines")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return count if isinstance(count, (int, float)) and count > 0 else None
 
 
 def engine(column, index):
@@ -466,6 +484,7 @@ def process_log(raw_path, spec, include_units):
 
     hash_before = sha256(raw_path)
     ctx = flight_context(raw_path)
+    default_engines = snapshot_engine_count(raw_path)
     columns = build_columns(spec, include_units)
     expected_header = [name for _, name in spec]
 
@@ -494,7 +513,7 @@ def process_log(raw_path, spec, include_units):
                 # Keep the row anyway: map what is there.
                 problems.append(f"row {rows_in}: {len(cells)} cells, header has {len(raw_header)}")
             row = dict(zip(raw_header, cells))
-            ctx["engines"] = engine_count(row)      # once per row, for the 25 engine fields
+            ctx["engines"] = engine_count(row, default_engines)   # for the 25 engine fields
             writer.writerow([fmt(read(row, ctx)) for _, read, fmt in columns])
 
     # Prove the output has exactly the spec's columns, nothing was lost and the

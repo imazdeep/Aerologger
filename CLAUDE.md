@@ -18,7 +18,11 @@ Moved on 2026-10-29 from `C:\Users\mazde\Desktop\Aerologger_Python` to `C:\Aviat
   handle them and write to `dummy_data/processed` and `dummy_data/analysis`.
 - Stream Deck plugin is installed as a junction to `StreamDeckPlugin/com.aerologger.logger.sdPlugin`
   and finds the project by looking for `scripts/msfs_telemetry_logger.py`. Restart Stream Deck after
-  changing plugin code.
+  changing plugin code. It is the only way the logger is started/stopped (Start/Stop_Logger.cmd removed
+  2026-12-18): it runs `pythonw.exe` (no console window - launching via `py` opened one, and closing
+  it killed the logger) and stops it by creating `control/STOP`.
+- Constant values (e.g. `NUMBER OF ENGINES`) are read once into the snapshot, not on every row; the
+  processors fall back to the snapshot when an older log's column is missing.
 
 ## Supabase
 Project **Aerologger** (`fhbcyfbmryuwklivolhl`, eu-central-1, free plan). Table `public.flight_summary`

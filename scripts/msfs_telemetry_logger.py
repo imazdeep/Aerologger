@@ -30,13 +30,14 @@ Keeping the CPU load low
     a change triggers an extra sample, so those moments are timed to the frame.
   * Numbers are written at sensible precision - half the file size.
   * The logger runs at below-normal priority, so the sim always comes first.
-  * The window only shows "Logging....!" - details go to telemetry_logger.log.
+  * Details go to telemetry_logger.log; a console (if any) only shows the key moments.
 
 How to use it
 -------------
-  * Double-click  Start_Logger.cmd  to start logging.
-  * Double-click  Stop_Logger.cmd   to stop it (or press Ctrl+C in the logger
-    window). Either way the log is closed cleanly and finalised.
+  * The Stream Deck plugin (StreamDeckPlugin/) starts it in the background with
+    pythonw.exe - no window - and stops it by creating control/STOP.
+  * By hand: `python scripts/msfs_telemetry_logger.py`; Ctrl+C stops it.
+    Either way the log is closed cleanly and finalised.
 
 Requirements
 ------------
@@ -127,7 +128,7 @@ MSFS_PROCESS_NAMES = ("FlightSimulator.exe", "FlightSimulator2024.exe")
 SCRIPT_DIR = Path(__file__).resolve().parent          # <project>/scripts
 PROJECT_DIR = SCRIPT_DIR.parent
 CONTROL_DIR = PROJECT_DIR / "control"
-STOP_FILE = CONTROL_DIR / "STOP"          # Stop_Logger.cmd creates this file
+STOP_FILE = CONTROL_DIR / "STOP"          # the Stream Deck plugin creates this file to stop the logger
 LOCK_FILE = CONTROL_DIR / "logger.lock"   # stops two loggers running at once
 
 IN_PROGRESS_SUFFIX = ".inprogress.csv"    # name used while a flight is recording
@@ -145,7 +146,7 @@ _session_log_path = None
 
 
 def say(message, *args):
-    """Write a line to telemetry_logger.log and also show it in the logger window."""
+    """Write a line to telemetry_logger.log and also show it in the console, if there is one."""
     log.info(message, *args, extra={"console": True})
 
 
@@ -345,7 +346,7 @@ TELEMETRY_GROUPS = [
         text("GPS APPROACH APPROACH ID", "gps_approach_approach_id"),
     ]),
     ("Engines & APU", [
-        num("NUMBER OF ENGINES", "number_of_engines", "number"),
+        # The engine count doesn't change: it's read once, into the snapshot.
         *engine(1), *engine(2), *engine(3), *engine(4),
         num("APU PCT RPM", "apu_pct_rpm", "percent"),
         num("BLEED AIR APU", "bleed_air_apu", "bool"),
@@ -787,6 +788,7 @@ class FlightPhaseDetector:
 
     def __init__(self):
         self.arrival_elevation = None  # destination runway elevation (ft), from SimBrief
+        self.engine_count = 2          # from the snapshot (see TelemetryLogger.use_engine_count)
         self.reset()
 
     def reset(self):
@@ -854,7 +856,7 @@ class FlightPhaseDetector:
 
         # Engines at takeoff power: at least two engines (or all of them, for a
         # single-engine aircraft) above 60% N1. TOGA: every engine at 85% or more.
-        engine_count = int(min(max(s.get("number_of_engines", 2), 1), 4))
+        engine_count = min(max(self.engine_count, 1), 4)
         n1_values = [s.get(column, 0.0) for column in N1_COLUMNS[:engine_count]]
         engines_at_power = sum(n1 > 60 for n1 in n1_values) >= min(2, engine_count)
         toga = all(n1 >= 85 for n1 in n1_values)
@@ -2066,6 +2068,8 @@ class TelemetryLogger:
         self.save_snapshot()
         engine_count = values.get("number_of_engines")
         if engine_count is not None:
+            # Read once here - not on every sample - since it never changes in a flight.
+            self.detector.engine_count = int(min(max(engine_count, 1), 4))
             self.use_engine_count(connection, int(min(max(engine_count, 0), 4)))
 
     def use_engine_count(self, connection, engine_count):
@@ -2133,7 +2137,7 @@ class TelemetryLogger:
                 # MSFS is still running but the link dropped: keep this recording
                 # open in case it comes back.
                 say("Lost the connection to the sim - waiting up to %d min for it to come back "
-                    "(Stop_Logger.cmd saves the log now).", RECONNECT_GRACE_MINUTES)
+                    "(stopping the logger saves the log now).", RECONNECT_GRACE_MINUTES)
                 connection = self.connect(dll, give_up_after=RECONNECT_GRACE_MINUTES * 60)
                 if connection is None:
                     self.session["end_reason"] = ("stopped" if self.stop_requested()
@@ -2149,7 +2153,7 @@ class TelemetryLogger:
         "stopped" (user), "sim_closed" (the sim shut down) or "connection_lost".
         """
         connection.setup()
-        log.info("Logging started. Use Stop_Logger.cmd (or Ctrl+C) to stop.")
+        log.info("Logging started. Stop it from the Stream Deck (or Ctrl+C).")
         # A new connection starts from scratch: fresh snapshot, fresh telemetry
         # block, and nothing is requested until MSFS says a flight is running.
         self.telemetry = None
@@ -2281,8 +2285,8 @@ _console_handler_ref = None       # keeps the Windows callback alive
 def make_stop_checker():
     """Returns a function that says whether the user has asked us to stop.
 
-    A stop can come from Stop_Logger.cmd (it creates the STOP file), from
-    Ctrl+C, or from the logger window being closed. The file is only checked
+    A stop can come from the Stream Deck plugin (it creates the STOP file),
+    from Ctrl+C, or from a console window being closed. The file is only checked
     twice a second to keep things light.
     """
     last_check = [0.0]
@@ -2294,7 +2298,7 @@ def make_stop_checker():
         if now - last_check[0] >= 0.5:
             last_check[0] = now
             if STOP_FILE.exists():
-                say("Stop requested by Stop_Logger.cmd.")
+                say("Stop requested (control/STOP).")
                 _stop_event.set()
         return _stop_event.is_set()
 
@@ -2302,7 +2306,7 @@ def make_stop_checker():
 
 
 def install_stop_handlers():
-    """Make Ctrl+C and closing the window stop the logger cleanly."""
+    """Make Ctrl+C and closing the window stop the logger cleanly (no-op without a console)."""
     global _console_handler_ref
     if os.name != "nt":
         signal.signal(signal.SIGINT, lambda *_: _stop_event.set())
@@ -2358,16 +2362,18 @@ def acquire_single_instance_lock():
 
 
 def setup_logging(log_directory):
-    """Keep full details in a text file; the window only shows the key moments.
+    """Keep full details in a text file; a console only shows the key moments.
 
-    Lines logged with say() and any warnings or errors appear in the window;
+    Lines logged with say() and any warnings or errors appear in the console;
     everything else (phase changes, pauses, snapshots...) goes to the file only.
+    Started from the Stream Deck (pythonw.exe) there is no console at all.
     """
-    console = logging.StreamHandler(sys.stdout)
-    console.setFormatter(logging.Formatter("%(asctime)s  %(message)s", datefmt="%H:%M:%S"))
-    console.addFilter(lambda record: record.levelno >= logging.WARNING
-                      or getattr(record, "console", False))
-    log.addHandler(console)
+    if sys.stdout is not None:
+        console = logging.StreamHandler(sys.stdout)
+        console.setFormatter(logging.Formatter("%(asctime)s  %(message)s", datefmt="%H:%M:%S"))
+        console.addFilter(lambda record: record.levelno >= logging.WARNING
+                          or getattr(record, "console", False))
+        log.addHandler(console)
     if log_directory is not None:
         file_handler = logging.FileHandler(Path(log_directory) / "telemetry_logger.log", encoding="utf-8")
         file_handler.setFormatter(logging.Formatter("%(asctime)s  %(levelname)s  %(message)s"))
@@ -2395,7 +2401,7 @@ def main():
     # 2. Only one logger at a time.
     lock = acquire_single_instance_lock()
     if lock is None:
-        log.error("The logger is already running in another window.")
+        log.error("The logger is already running.")
         return 1
 
     try:
@@ -2426,7 +2432,7 @@ def main():
         session_note("ERROR", "the logger hit an unexpected error - see telemetry_logger.log")
         return 1
     finally:
-        # Let Stop_Logger.cmd know we're done, and release the lock.
+        # Remove the stop request (the plugin sees we're done) and release the lock.
         STOP_FILE.unlink(missing_ok=True)
         _done_event.set()
         lock.close()

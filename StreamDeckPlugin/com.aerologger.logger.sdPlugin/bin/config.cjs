@@ -6,10 +6,14 @@
  * can override it:
  *   projectDir        project folder (the one containing scripts/msfs_telemetry_logger.py)
  *                     (default: two folders above this plugin)
- *   python            command used to run the logger, e.g. "py -3"
+ *   python            Python to run the logger with, e.g. "py -3" or a full path to python.exe
  *                     (default: "py -3" if the Windows launcher exists, else "python")
- *   showLoggerWindow  true = open the logger in a console window via Start_Logger.cmd
  *   confirmStop       true = press the key twice to stop (avoids stopping by accident)
+ *
+ * The logger always runs in the background with no window: whichever Python is
+ * chosen, its pythonw.exe (the windowless twin of python.exe) is what gets started.
+ * Starting python.exe through the "py" launcher made Windows open an empty console
+ * window for it - and closing that window killed the logger.
  */
 const fs = require("node:fs");
 const path = require("node:path");
@@ -80,21 +84,41 @@ function pythonCommand(configured) {
   return null;
 }
 
+/**
+ * The windowless pythonw.exe next to the interpreter that `python` runs, or null.
+ * Asks that Python where it lives (sys.executable), so launchers ("py -3") and
+ * virtual environments resolve to the real interpreter folder.
+ */
+function windowlessPython(python) {
+  if (!python) return null;
+  const exe = python.cmd.toLowerCase();
+  if (path.basename(exe, ".exe") === "pythonw" && fs.existsSync(python.cmd)) return python;
+  let executable;
+  try {
+    executable = execFileSync(python.cmd, [...python.args, "-c", "import sys; print(sys.executable)"],
+      { encoding: "utf8", windowsHide: true, timeout: 15000, stdio: ["ignore", "pipe", "ignore"] }).trim();
+  } catch {
+    return null;
+  }
+  const pythonw = path.join(path.dirname(executable), "pythonw.exe");
+  return fs.existsSync(pythonw) ? { cmd: pythonw, args: [] } : null;
+}
+
 function loadConfig() {
   const user = readUserConfig();
   const projectDir = findProjectDir(user.projectDir);
   const logDir = projectDir ? readLogDirectory(projectDir) : null;
+  const python = pythonCommand(user.python);
   return {
     projectDir,
     script: projectDir && path.join(projectDir, LOGGER_SCRIPT),
-    startCmd: projectDir && path.join(projectDir, "Start_Logger.cmd"),
-    // Same files the logger and Stop_Logger.cmd use (<project>/control).
+    // Same files the logger uses (<project>/control).
     lockFile: projectDir && path.join(projectDir, "control", "logger.lock"),
     stopFile: projectDir && path.join(projectDir, "control", "STOP"),
     logDir,
     logFile: logDir && path.join(logDir, "telemetry_logger.log"),
-    python: pythonCommand(user.python),
-    showLoggerWindow: user.showLoggerWindow === true,
+    python: windowlessPython(python),
+    pythonFound: python !== null,
     confirmStop: user.confirmStop !== false,
   };
 }

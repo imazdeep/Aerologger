@@ -1,7 +1,7 @@
 @echo off
 rem ---------------------------------------------------------------------------
 rem  Removes the Aerologger Stream Deck plugin link (this folder is untouched).
-rem  A running logger keeps running; stop it with Stop_Logger.cmd if needed.
+rem  A running logger keeps running; stop it from the Stream Deck first if needed.
 rem ---------------------------------------------------------------------------
 setlocal
 set "DST=%APPDATA%\Elgato\StreamDeck\Plugins\com.aerologger.logger.sdPlugin"

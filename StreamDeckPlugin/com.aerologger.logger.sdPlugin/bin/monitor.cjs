@@ -4,12 +4,11 @@
  *
  *   running?  The logger holds control/logger.lock locked while it runs, so
  *             reading that file fails with EBUSY. This works however the
- *             logger was started (this plugin, Start_Logger.cmd, by hand).
+ *             logger was started (this plugin, or by hand).
  *   doing?    The latest lines of telemetry_logger.log (waiting for the sim,
  *             logging, flight phase, paused, saving...).
- *   start     Runs the logger script (hidden, or in a window via Start_Logger.cmd).
- *   stop      Creates control/STOP - exactly what Stop_Logger.cmd does. The
- *             logger then saves the flight log and exits.
+ *   start     Runs the logger script with pythonw.exe: in the background, no window.
+ *   stop      Creates control/STOP. The logger then saves the flight log and exits.
  *
  * Each status check is one small file read plus a stat; the log tail is only
  * re-read when the log file changes.
@@ -212,27 +211,25 @@ class LoggerMonitor {
     if (this.isRunning()) return { ok: false, message: "The logger is already running" };
     this.error = null;
 
+    if (!cfg.python) {
+      return { ok: false, message: cfg.pythonFound
+        ? "pythonw.exe not found next to Python - set python in config.json"
+        : "Python not found - set python in config.json" };
+    }
     try {
-      if (cfg.showLoggerWindow) {
-        // Start_Logger.cmd in its own console window, exactly as if double-clicked.
-        const child = spawn("cmd.exe",
-          ["/c", `start "MSFS Telemetry Logger" /D "${cfg.projectDir}" "${cfg.startCmd}"`],
-          { detached: true, stdio: "ignore", windowsHide: true, windowsVerbatimArguments: true });
-        child.unref();
-      } else {
-        if (!cfg.python) return { ok: false, message: "Python not found - set python in config.json" };
-        // Hidden: no console window. The logger keeps running if Stream Deck closes.
-        const child = spawn(cfg.python.cmd, [...cfg.python.args, cfg.script],
-          { cwd: cfg.projectDir, detached: true, stdio: "ignore", windowsHide: true });
-        child.on("error", (e) => this.fail(`Couldn't start Python (${e.code || e.message})`));
-        child.on("exit", (code) => {
-          if (code) this.fail(`Logger exited with code ${code}`);
-          this.child = null;
-          this.startedAt = 0;   // it has ended - stop showing "starting"
-        });
-        child.unref();
-        this.child = child;
-      }
+      // pythonw.exe has no console, so no window ever opens - not for the logger,
+      // nor for the processors it runs afterwards. Detached: the logger keeps
+      // running if Stream Deck closes.
+      const child = spawn(cfg.python.cmd, [...cfg.python.args, cfg.script],
+        { cwd: cfg.projectDir, detached: true, stdio: "ignore", windowsHide: true });
+      child.on("error", (e) => this.fail(`Couldn't start Python (${e.code || e.message})`));
+      child.on("exit", (code) => {
+        if (code) this.fail(`Logger exited with code ${code}`);
+        this.child = null;
+        this.startedAt = 0;   // it has ended - stop showing "starting"
+      });
+      child.unref();
+      this.child = child;
     } catch (e) {
       return { ok: false, message: `Couldn't start the logger: ${e.message}` };
     }
@@ -247,7 +244,7 @@ class LoggerMonitor {
     this.startedAt = 0;
   }
 
-  /** Ask the logger to stop and save (same as Stop_Logger.cmd). Returns { ok, message }. */
+  /** Ask the logger to stop and save (creates control/STOP). Returns { ok, message }. */
   stop() {
     const cfg = this.config;
     if (!this.isRunning()) return { ok: false, message: "The logger isn't running" };

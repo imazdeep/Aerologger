@@ -154,6 +154,7 @@ function onStatus(context) {
 ws.addEventListener("open", () => {
   send({ event: args.registerEvent, uuid: args.pluginUUID });
   log(config.projectDir ? `Logger folder: ${config.projectDir}` : "Logger script not found");
+  log(config.python ? `Python (no window): ${config.python.cmd}` : "pythonw.exe not found - set python in config.json");
 });
 
 ws.addEventListener("message", (message) => {

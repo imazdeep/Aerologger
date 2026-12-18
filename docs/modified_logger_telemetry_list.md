@@ -78,7 +78,6 @@ eng_combustion_1
 eng_combustion_2
 eng_combustion_3
 eng_combustion_4
-number_of_engines
 gear_damage_by_speed
 velocity_body_z
 pushback_attached
@@ -158,6 +157,10 @@ Fenix parking brake, APU master/AVAIL/bleed, A/THR and APPR were verified on the
 Logs before 28 Oct 2026 had the two APU START lights swapped, as fenix_apu_start_on (= AVAIL)
 and fenix_apu_avail (= ON). The snapshot also reads the Fenix parking brake and APU state.
 gear_position_0..2 are now read as 0..1 extension (1 = down) instead of an enum.
+
+Removed 18 Dec 2026 - number_of_engines (NUMBER OF ENGINES) is no longer read on every row: it
+never changes during a flight, so it is read once into the snapshot (aircraft.number_of_engines).
+Older logs still have the column; the processors use it when it's there, else the snapshot.
 
 Recorder lifecycle (saved in flight_log_<start>.snapshot.json, not the CSV)
 flight_uuid, recorder_started_at_utc, ended_at_utc, end_reason, finalized,
