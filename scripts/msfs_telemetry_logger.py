@@ -68,6 +68,8 @@ from collections import deque, namedtuple
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import aircraft_profiles
+
 
 # =============================================================================
 # SETTINGS - the only things you should normally need to touch
@@ -324,26 +326,15 @@ TELEMETRY_GROUPS = [
     ]),
     ("Flight controls", [
         num("ELEVATOR TRIM POSITION", "elevator_trim_deg", "degrees"),
-        # The list leaves the index open; the plain name reads the main flap handle.
-        num("FLAPS HANDLE INDEX", "flaps_handle_index_index", "number"),
-        num("L:S_FC_FLAPS", "flap_lever_detent", "number"),          # Fenix A320 flap lever
+        # The flap lever itself is a cockpit column (flap_lever, from the aircraft profile).
         num("FLAPS NUM HANDLE POSITIONS", "flaps_num_handle_positions", "number"),
         num("TRAILING EDGE FLAPS LEFT PERCENT", "trailing_edge_flaps_left_percent", "percent"),
         num("TRAILING EDGE FLAPS RIGHT PERCENT", "trailing_edge_flaps_right_percent", "percent"),
-        num("SPOILERS ARMED", "spoilers_armed", "bool"),
         num("SPOILERS LEFT POSITION", "spoilers_left_position", "percent"),
         num("SPOILERS RIGHT POSITION", "spoilers_right_position", "percent"),
     ]),
     ("Autopilot & approach", [
-        num("L:I_FCU_AP1", "ap1_indicator", "number"),               # Fenix A320 AP1 light
-        num("L:I_FCU_AP2", "ap2_indicator", "number"),               # Fenix A320 AP2 light
-        num("L:I_FCU_ATHR", "athr_indicator", "number"),             # Fenix A320 A/THR light
-        num("L:I_FCU_APPR", "appr_indicator", "number"),             # Fenix A320 APPR light
-        num("AUTOPILOT MASTER", "autopilot_master", "bool"),          # other aircraft
-        num("AUTOTHROTTLE ACTIVE", "autothrottle_active", "bool"),
-        num("AUTOPILOT APPROACH ACTIVE", "autopilot_approach_active", "bool"),
-        num("AUTOPILOT APPROACH CAPTURED", "autopilot_approach_captured", "bool"),
-        num("AUTOPILOT GLIDESLOPE ACTIVE", "autopilot_glideslope_active", "bool"),
+        # Autopilot, autothrust and approach modes are cockpit columns (aircraft profile).
         num("GPS APPROACH MODE", "gps_approach_mode", "enum"),
         num("GPS APPROACH APPROACH TYPE", "gps_approach_approach_type", "enum"),
         # Text - the sim only sends it when it changes (checked once a second).
@@ -353,23 +344,8 @@ TELEMETRY_GROUPS = [
         # The engine count doesn't change: it's read once, into the snapshot.
         *engine(1), *engine(2), *engine(3), *engine(4),
         num("APU PCT RPM", "apu_pct_rpm", "percent"),
-        num("BLEED AIR APU", "bleed_air_apu", "bool"),
-        # The Fenix A320 doesn't drive the standard APU SimVars; its own switches/lights.
-        num("L:S_OH_ELEC_APU_MASTER", "fenix_apu_master", "number"),
-        # START pushbutton lights. _U is AVAIL: on while the APU ran and off once it
-        # had spooled down (2026-10-27 flight). Logs before then had them swapped
-        # under the names fenix_apu_start_on / fenix_apu_avail.
-        num("L:I_OH_ELEC_APU_START_U", "fenix_apu_avail_light", "number"),
-        num("L:I_OH_ELEC_APU_START_L", "fenix_apu_on_light", "number"),
-        num("L:S_OH_PNEUMATIC_APU_BLEED", "fenix_apu_bleed", "number"),
-        # Fenix engine master switches (fuel on/off) and the FIRE lights beside them; the
-        # Fenix may not drive the standard fuel valve / fire SimVars. Names still to be
-        # confirmed in the sim - the event parser only trusts a master switch it has seen
-        # ON while that engine ran.
-        num("L:S_ENG_MASTER_1", "fenix_eng_master_1", "number"),
-        num("L:S_ENG_MASTER_2", "fenix_eng_master_2", "number"),
-        num("L:I_ENG_FIRE_1", "fenix_eng_fire_light_1", "number"),
-        num("L:I_ENG_FIRE_2", "fenix_eng_fire_light_2", "number"),
+        # APU master/AVAIL/bleed, engine master switches and fire lights are cockpit
+        # columns (aircraft profile): add-ons like the Fenix keep them in their own variables.
     ]),
     ("Fuel & weight", [
         num("TOTAL WEIGHT", "aircraft_gross_weight_kg", "kilograms"),
@@ -399,8 +375,7 @@ TELEMETRY_GROUPS = [
         num("RIGHT WHEEL RPM", "right_wheel_rpm", "rpm"),
         num("BRAKE LEFT POSITION", "left_brake_position", "percent"),
         num("BRAKE RIGHT POSITION", "right_brake_position", "percent"),
-        num("BRAKE PARKING POSITION", "brake_parking_position", "bool"),
-        num("L:S_MIP_PARKING_BRAKE", "fenix_parking_brake", "number"),   # Fenix A320 doesn't drive the SimVar
+        # The parking brake is a cockpit column (aircraft profile).
         num("REJECTED TAKEOFF BRAKES ACTIVE", "rejected_takeoff_brakes_active", "bool"),
         num("PUSHBACK ATTACHED", "pushback_attached", "bool"),
     ]),
@@ -429,7 +404,8 @@ TELEMETRY_GROUPS = [
         num("OVERSPEED WARNING", "overspeed_warning", "bool"),
         num("GEAR DAMAGE BY SPEED", "gear_damage_by_speed", "bool"),
         num("FLAP DAMAGE BY SPEED", "flap_damage_by_speed", "bool"),
-        num("GPWS WARNING", "gpws_warning", "bool"),
+        # No GPWS WARNING: the SDK defines it as "GPWS installed", not a warning. A real GPWS
+        # warning, where an aircraft has one, is the gpws_warning cockpit column.
     ]),
     ("Simulation state", [
         num("SIMULATION RATE", "sim_rate", "number"),
@@ -441,6 +417,12 @@ TELEMETRY_GROUPS = [
 ]
 
 TELEMETRY_FIELDS = [field for _, fields in TELEMETRY_GROUPS for field in fields]
+
+# Cockpit state (autopilot, A/THR, APU, engine masters, parking brake, flap lever...):
+# the same columns for every aircraft, filled from the loaded aircraft's profile
+# (profiles/*.json, see aircraft_profiles.py). A column the aircraft doesn't provide
+# stays blank. They come after the TELEMETRY_GROUPS columns in the CSV.
+COCKPIT_COLUMNS = aircraft_profiles.COCKPIT_COLUMNS
 
 # Read once when the flight is initialised and saved to the snapshot file
 # instead of being repeated on every row.
@@ -471,10 +453,8 @@ SNAPSHOT_FIELDS = [
     num("BRAKE PARKING POSITION", "brake_parking_position", "bool"),
     num("APU SWITCH", "apu_switch", "bool"),
     num("APU PCT RPM", "apu_pct_rpm", "percent"),
-    # The Fenix A320 doesn't drive the parking brake and APU SimVars above.
-    num("L:S_MIP_PARKING_BRAKE", "fenix_parking_brake", "number"),
-    num("L:S_OH_ELEC_APU_MASTER", "fenix_apu_master", "number"),
-    num("L:I_OH_ELEC_APU_START_U", "fenix_apu_avail_light", "number"),
+    # Aircraft that keep the parking brake / APU in their own variables (profile): the
+    # snapshot takes those from the first sample's cockpit columns instead.
     num("GEAR HANDLE POSITION", "gear_handle_position", "bool"),
     num("FLAPS HANDLE INDEX", "flaps_handle_index", "number"),
     num("PUSHBACK ATTACHED", "pushback_attached", "bool"),
@@ -513,11 +493,12 @@ def field_columns(field):
 
 
 def build_header():
-    """CSV columns, grouped by category in the order of TELEMETRY_GROUPS, then flight_id."""
+    """CSV columns, grouped by category in the order of TELEMETRY_GROUPS, then the cockpit
+    columns and flight_id. The same for every aircraft."""
     header = []
     for field in TELEMETRY_FIELDS:
         header.extend(field_columns(field))
-    return header + ["flight_id"]
+    return header + COCKPIT_COLUMNS + ["flight_id"]
 
 
 # Decimals written per unit. SimConnect hands over 17-digit doubles; nothing
@@ -563,6 +544,8 @@ def column_decimals():
         elif field.datatype == FLOAT64:
             decimals[field.column] = DECIMALS_BY_COLUMN.get(field.column,
                                                             DECIMALS_BY_UNIT.get(field.unit, 3))
+    for column in COCKPIT_COLUMNS:
+        decimals[column] = "auto"     # switch positions, lights, detents
     return decimals
 
 
@@ -649,17 +632,28 @@ class DataLayout:
 ENGINE_NUMBER = {field: i for i in range(1, 5) for field in engine(i)}
 
 
-def telemetry_layout(engine_count):
-    """The numeric block read each sample, leaving out engines the aircraft doesn't have.
+def profile_fields(profile):
+    """The loaded aircraft's cockpit variables, each read into its cockpit column."""
+    return [num(var, column, unit) for var, unit, column in profile.cockpit_vars()]
 
-    Their columns stay in the CSV (so every log has the same columns) but are blank.
+
+def telemetry_layout(engine_count, profile=None):
+    """The numeric block read each sample: the standard SimVars, leaving out engines the
+    aircraft doesn't have and SimVars its profile says it doesn't drive, plus the
+    profile's cockpit variables.
+
+    Every column stays in the CSV (so every log has the same columns); what isn't read is blank.
     """
-    return DataLayout(f for f in TELEMETRY_FIELDS
-                      if f.datatype in (FLOAT64, XYZ) and ENGINE_NUMBER.get(f, 0) <= engine_count)
+    profile = profile or aircraft_profiles.generic()
+    skip = profile.not_driven_columns()
+    return DataLayout([f for f in TELEMETRY_FIELDS
+                       if f.datatype in (FLOAT64, XYZ) and ENGINE_NUMBER.get(f, 0) <= engine_count
+                       and f.column not in skip] + profile_fields(profile))
 
 
-# Numbers come in one block per sample (built once the engine count is known,
-# see TelemetryLogger.use_engine_count); the approach ID (text) only when it changes.
+# Numbers come in one block per sample (built once the snapshot says which aircraft
+# and how many engines, see TelemetryLogger.use_layout); the approach ID (text) only
+# when it changes.
 TEXT_LAYOUT = DataLayout(f for f in TELEMETRY_FIELDS if f.datatype == STRING256)
 SNAPSHOT_LAYOUT = DataLayout(SNAPSHOT_FIELDS)
 
@@ -668,38 +662,29 @@ SNAPSHOT_LAYOUT = DataLayout(SNAPSHOT_FIELDS)
 # full sample straight away, so gear, flaps, autopilot, touchdown... are timed
 # to the frame instead of to the next scheduled row (up to 1 s later in cruise).
 # Only on/off and detent values: anything continuous would send every frame.
+# The standard ones are here; the aircraft's cockpit variables (autopilot, parking brake,
+# flap lever, APU, engine masters...) are watched the same way, in a second block built
+# from its profile (see TelemetryLogger.use_layout).
 SWITCH_LAYOUT = DataLayout([
     num("SIM ON GROUND", "on_ground_state", "bool"),
     num("GEAR HANDLE POSITION", "gear_handle_position", "bool"),
-    num("FLAPS HANDLE INDEX", "flaps_handle_index_index", "number"),
-    num("L:S_FC_FLAPS", "flap_lever_detent", "number"),
-    num("SPOILERS ARMED", "spoilers_armed", "bool"),
-    num("L:I_FCU_AP1", "ap1_indicator", "number"),
-    num("L:I_FCU_AP2", "ap2_indicator", "number"),
-    num("L:I_FCU_ATHR", "athr_indicator", "number"),
-    num("L:I_FCU_APPR", "appr_indicator", "number"),
-    num("AUTOPILOT MASTER", "autopilot_master", "bool"),
-    num("AUTOTHROTTLE ACTIVE", "autothrottle_active", "bool"),
-    num("BRAKE PARKING POSITION", "brake_parking_position", "bool"),
-    num("L:S_MIP_PARKING_BRAKE", "fenix_parking_brake", "number"),
     num("PUSHBACK ATTACHED", "pushback_attached", "bool"),
     *[num(f"ENG COMBUSTION:{i}", f"eng_combustion_{i}", "bool") for i in range(1, 5)],
     *[num(f"GENERAL ENG FUEL VALVE:{i}", f"eng_fuel_valve_{i}", "bool") for i in range(1, 5)],
     *[num(f"ENG ON FIRE:{i}", f"eng_on_fire_{i}", "bool") for i in range(1, 5)],
-    num("L:S_ENG_MASTER_1", "fenix_eng_master_1", "number"),
-    num("L:S_ENG_MASTER_2", "fenix_eng_master_2", "number"),
-    num("L:S_OH_ELEC_APU_MASTER", "fenix_apu_master", "number"),
-    num("L:I_OH_ELEC_APU_START_U", "fenix_apu_avail_light", "number"),
-    num("L:S_OH_PNEUMATIC_APU_BLEED", "fenix_apu_bleed", "number"),
     num("LIGHT BEACON", "light_beacon", "bool"),
     num("LIGHT NAV", "light_nav", "bool"),
     num("LIGHT TAXI", "light_taxi", "bool"),
     num("STALL WARNING", "stall_warning", "bool"),
     num("OVERSPEED WARNING", "overspeed_warning", "bool"),
-    num("GPWS WARNING", "gpws_warning", "bool"),
     num("SIMULATION RATE", "sim_rate", "number"),
     num("IS SLEW ACTIVE", "slew_active", "bool"),
 ])
+
+
+def profile_switch_layout(profile):
+    """The aircraft's cockpit variables, watched for changes like SWITCH_LAYOUT."""
+    return DataLayout(profile_fields(profile))
 
 
 # =============================================================================
@@ -792,7 +777,7 @@ class FlightPhaseDetector:
 
     def __init__(self):
         self.arrival_elevation = None  # destination runway elevation (ft), from SimBrief
-        self.engine_count = 2          # from the snapshot (see TelemetryLogger.use_engine_count)
+        self.engine_count = 2          # from the snapshot (see TelemetryLogger.use_layout)
         self.reset()
 
     def reset(self):
@@ -871,14 +856,12 @@ class FlightPhaseDetector:
         gear_retracted = not gear_selected_down and all(p < 0.05 for p in gear_positions)
 
         # Flaps: any of the handle, the Fenix lever, or the surfaces themselves.
-        flaps_selected = (s.get("flaps_handle_index_index", 0) > 0
-                          or s.get("flap_lever_detent", 0) > 0
-                          or s.get("trailing_edge_flaps_left_percent", 0) > 1)
+        flaps_selected = ((s.get("flap_lever") or 0) > 0
+                          or (s.get("trailing_edge_flaps_left_percent") or 0) > 1)
         configured = gear_selected_down or flaps_selected
         clean = gear_retracted and not flaps_selected
-        # APPR armed/active: the Fenix FCU light, or the standard SimVar on other aircraft.
-        approach_mode_on = (s.get("appr_indicator", 0) > 0.5
-                            or s.get("autopilot_approach_active", 0) > 0.5)
+        # APPR armed/active (cockpit column: the Fenix FCU light, the standard SimVar...).
+        approach_mode_on = (s.get("appr_mode") or 0) > 0.5
 
         # Reverse thrust also pushes N1 above 60%, so it must not look like a takeoff.
         reversers_deployed = any(s.get(column, 0) > 5 for column in REVERSER_COLUMNS[:engine_count])
@@ -1488,20 +1471,29 @@ def _tank_kg(v, column):
     return gallons * lb_per_gallon * LB_TO_KG
 
 
-def _is_fenix(v, sim_info):
-    return ("fenix" in (v.get("title") or "").lower()
-            or "fnx" in (sim_info.get("aircraftloaded") or "").lower())
+def _cockpit_or_standard(cockpit, profile, column, standard_values, standard_column):
+    """A cockpit value for the snapshot: from the first sample's cockpit columns; before the
+    first sample, from the snapshot's own standard SimVar if that is the profile's source."""
+    value = cockpit.get(column)
+    if value is None:
+        signal = profile.signals.get(column)
+        if signal is not None and not signal.var.startswith("L:"):
+            value = standard_values.get(standard_column)
+    return value
 
 
-def _apu_state(v, fenix):
-    if fenix:
-        master, avail = _on_off(v.get("fenix_apu_master")), _on_off(v.get("fenix_apu_avail_light"))
-        if master is None or avail is None:
+def _apu_state(v, profile, cockpit):
+    if "apu_available" in profile.signals:
+        master = _on_off(cockpit.get("apu_master")) if "apu_master" in profile.signals else None
+        avail = _on_off(cockpit.get("apu_available"))
+        if avail is None:
             return "unknown"
+        if master is None:
+            return "running" if avail else "off"
         if avail:
             return "running" if master else "shutting down"
         return "starting" if master else "off"
-    rpm = v.get("apu_pct_rpm")
+    rpm = None if "apu_pct_rpm" in profile.not_driven_columns() else v.get("apu_pct_rpm")
     if rpm is None:
         return "unknown"
     if rpm >= 95:
@@ -1515,17 +1507,24 @@ def _kg(value):
     return "unknown" if value is None else f"{value:,.0f}"
 
 
-def build_snapshot(v, sim_info, flight_id, log_name):
-    """Readable flight metadata from one snapshot sample (`v` = {column: value})."""
+def build_snapshot(v, sim_info, flight_id, log_name, profile=None, cockpit=None):
+    """Readable flight metadata from one snapshot sample (`v` = {column: value}).
+
+    `profile` is the aircraft's profile and `cockpit` the cockpit columns of the first
+    telemetry sample after the snapshot (the parking brake and APU of aircraft that keep
+    them in their own variables)."""
+    profile = profile or aircraft_profiles.generic()
+    cockpit = cockpit or {}
     captured_at = v["captured_at_utc"]
     sim_time = _sim_time(v)
     engine_count = int(v.get("number_of_engines") or 0)
     engine_type = ENGINE_TYPES.get(int(v.get("engine_type", -1) or 0), "unknown")
-    fenix = _is_fenix(v, sim_info)
-    brake_column = "fenix_parking_brake" if fenix else "brake_parking_position"
-    parking_brake = "set" if _on_off(v.get(brake_column)) else "released"
-    apu_state = _apu_state(v, fenix)
-    apu_switch = "fenix_apu_master" if fenix else "apu_switch"
+    brake = _on_off(_cockpit_or_standard(cockpit, profile, "parking_brake", v, "brake_parking_position"))
+    parking_brake = "unknown" if brake is None else "set" if brake else "released"
+    apu_state = _apu_state(v, profile, cockpit)
+    apu_switch_on = (_on_off(cockpit.get("apu_master")) if "apu_master" in profile.signals
+                     else _on_off(v.get("apu_switch")))
+    flap_lever = _cockpit_or_standard(cockpit, profile, "flap_lever", v, "flaps_handle_index")
     lights = {label: _on_off(v.get(column)) for column, _, label in LIGHTS}
     center_kg = _tank_kg(v, "fuel_tank_center_quantity")
     left_kg = _tank_kg(v, "fuel_left_quantity")
@@ -1562,6 +1561,7 @@ def build_snapshot(v, sim_info, flight_id, log_name):
             "number_of_engines": engine_count,
             "aircraft_cfg": sim_info.get("aircraftloaded"),
         },
+        "aircraft_profile": profile.summary(),
         "simulator": {
             "version": sim_info.get("recv_open"),
             "flight_file": sim_info.get("flightloaded"),
@@ -1569,12 +1569,13 @@ def build_snapshot(v, sim_info, flight_id, log_name):
         "configuration": {
             "parking_brake": parking_brake,
             "apu_state": apu_state,
-            "apu_switch_on": _on_off(v.get(apu_switch)),
-            "apu_rpm_pct": _rounded(v.get("apu_pct_rpm"), 1),
+            "apu_switch_on": apu_switch_on,
+            "apu_rpm_pct": (None if "apu_pct_rpm" in profile.not_driven_columns()
+                            else _rounded(v.get("apu_pct_rpm"), 1)),
             "engines_running": [_on_off(v.get(f"eng_combustion_{i}"))
                                 for i in range(1, max(engine_count, 1) + 1)],
             "gear_handle_down": _on_off(v.get("gear_handle_position")),
-            "flaps_handle_index": _rounded(v.get("flaps_handle_index"), 0),
+            "flap_lever": _rounded(flap_lever, 0),
             "pushback_attached": _on_off(v.get("pushback_attached")),
         },
         "weight_and_fuel_kg": {
@@ -1630,6 +1631,7 @@ SIMCONNECT_UNUSED = 0xFFFFFFFF
 
 DATATYPE_IDS = {FLOAT64: 4, STRING256: 9, XYZ: 16}
 
+PERIOD_NEVER = 0
 PERIOD_ONCE = 1
 PERIOD_SIM_FRAME = 3
 PERIOD_SECOND = 4
@@ -1650,6 +1652,8 @@ REQ_TEXT, REQ_SNAPSHOT, REQ_STATE_AIRCRAFT, REQ_STATE_FLIGHT, REQ_SWITCHES, REQ_
 # The telemetry block gets a new definition (and request) ID each time it is
 # rebuilt for a different engine count: 11, 12, ... Replies to an older one are ignored.
 TELEMETRY_ID_BASE = 10
+# The aircraft's cockpit-switch watch (from its profile) likewise: 1001, 1002, ...
+PROFILE_SWITCH_ID_BASE = 1000
 EVT_PAUSE, EVT_AIRCRAFT_LOADED, EVT_FLIGHT_LOADED, EVT_SIM_START, EVT_SIM_STOP = 1, 2, 3, 4, 5
 
 EXCEPTION_NAMES = {
@@ -1802,6 +1806,20 @@ class SimConnection:
         self.dll.SimConnect_RequestSystemState(self.handle, REQ_STATE_FLIGHT, b"FlightLoaded")
         self.dll.SimConnect_RequestSystemState(self.handle, REQ_STATE_SIM, b"Sim")
 
+    def watch(self, definition_id, layout):
+        """Define a block and have the sim send it whenever a value in it changes
+        (checked every frame), like the standard switches. Request ID = definition ID."""
+        self.define(definition_id, layout)
+        self.dll.SimConnect_RequestDataOnSimObject(self.handle, definition_id, definition_id,
+                                                   SIMCONNECT_OBJECT_ID_USER, PERIOD_SIM_FRAME,
+                                                   DATA_REQUEST_FLAG_CHANGED, 0, 0, 0)
+        self._remember("cockpit-switch request")
+
+    def stop_watching(self, definition_id):
+        """Stop a watch started with watch()."""
+        self.dll.SimConnect_RequestDataOnSimObject(self.handle, definition_id, definition_id,
+                                                   SIMCONNECT_OBJECT_ID_USER, PERIOD_NEVER, 0, 0, 0, 0)
+
     def request_once(self, request_id, definition_id):
         """Ask for one block of values. Returns False if SimConnect refused to send it.
 
@@ -1874,6 +1892,12 @@ class TelemetryLogger:
         # arrives in time, all four engines are read instead.
         self.telemetry = None
         self.telemetry_fallback_at = time.monotonic() + self.TELEMETRY_FALLBACK_SECONDS
+        # The loaded aircraft's profile (profiles/*.json), chosen from the snapshot; its
+        # cockpit-switch watch: (request/definition ID, profile id); and the cockpit columns
+        # of the first sample after the snapshot (the snapshot's parking brake / APU state).
+        self.profile = None
+        self.profile_switch = None
+        self.snapshot_cockpit = None
         self.snapshot_reason = "initial"
         self.sim_quit = False
         # Recorder lifecycle, saved in the snapshot file for the event parser.
@@ -1898,8 +1922,11 @@ class TelemetryLogger:
                     self.on_telemetry(sample)
                 else:
                     log.warning("Telemetry block was smaller than expected - sample skipped.")
+            elif self.profile_switch is not None and request_id == self.profile_switch[0]:
+                if self.in_flight and self.telemetry is not None:
+                    self.clock.trigger()   # a cockpit switch or lever changed: sample now
             elif request_id > TELEMETRY_ID_BASE:
-                pass  # reply to a telemetry block we've since replaced - its layout is out of date
+                pass  # reply to a block we've since replaced - its layout is out of date
             elif request_id == REQ_TEXT:
                 values = TEXT_LAYOUT.parse(raw)
                 if values:
@@ -1980,6 +2007,11 @@ class TelemetryLogger:
             self.mode = new_mode
         self.clock.received(new_mode, mode_changed, now)
         self.latest_sample = sample
+        if self.snapshot_cockpit is None and self.snapshot_values is not None:
+            # The snapshot's parking brake / APU state, for aircraft that keep them in
+            # their own variables: the first sample after the snapshot.
+            self.snapshot_cockpit = {column: sample.get(column) for column in COCKPIT_COLUMNS}
+            self.save_snapshot()
         self.write_row(sample)         # the row is the sample itself, with the logger's columns added
 
     def write_row(self, row):
@@ -2085,33 +2117,50 @@ class TelemetryLogger:
         # The time these values were read - the file is rewritten later (e.g. at the end).
         values["captured_at_utc"] = (datetime.now(timezone.utc).isoformat(timespec="seconds")
                                      .replace("+00:00", "Z"))
+        # Which aircraft: its profile says where its cockpit state is (profiles/*.json).
+        profile = aircraft_profiles.match_profile(values.get("title"), self.sim_info.get("aircraftloaded"))
+        if self.profile is None or profile.id != self.profile.id:
+            log.info("Aircraft profile: %s (%s)", profile.name, profile.id)
+        self.profile = profile
         self.snapshot_values = values
+        self.snapshot_cockpit = None   # taken from the next sample
         self.save_snapshot()
         engine_count = values.get("number_of_engines")
         if engine_count is not None:
             # Read once here - not on every sample - since it never changes in a flight.
             self.detector.engine_count = int(min(max(engine_count, 1), 4))
-            self.use_engine_count(connection, int(min(max(engine_count, 0), 4)))
+            self.use_layout(connection, int(min(max(engine_count, 0), 4)), profile)
 
-    def use_engine_count(self, connection, engine_count):
-        """Read telemetry only for the engines the aircraft has (e.g. 1-2 on the Fenix).
+    def use_layout(self, connection, engine_count, profile):
+        """Read only what this aircraft has: the engines it has (e.g. 1-2 on the Fenix), the
+        standard SimVars it drives, and its own cockpit variables from its profile - and
+        watch those cockpit variables for changes.
 
-        SimConnect can't remove SimVars from a definition, so a different engine
-        count gets a fresh definition under a new ID.
+        SimConnect can't remove SimVars from a definition, so a different engine count or
+        aircraft gets a fresh definition under a new ID.
         """
-        if self.telemetry is not None and self.telemetry[2] == engine_count:
-            return
-        telemetry_id = (self.telemetry[0] if self.telemetry else TELEMETRY_ID_BASE) + 1
-        layout = telemetry_layout(engine_count)
-        connection.define(telemetry_id, layout)
-        self.telemetry = (telemetry_id, layout, engine_count)
-        self.clock.sample_now(forget_pending=True)
-        log.info("Reading telemetry for %d engine(s): %d values per sample.",
-                 engine_count, len(layout.all_fields))
+        key = (engine_count, profile.id)
+        if self.telemetry is None or self.telemetry[2] != key:
+            telemetry_id = (self.telemetry[0] if self.telemetry else TELEMETRY_ID_BASE) + 1
+            layout = telemetry_layout(engine_count, profile)
+            connection.define(telemetry_id, layout)
+            self.telemetry = (telemetry_id, layout, key)
+            self.clock.sample_now(forget_pending=True)
+            log.info("Reading telemetry for %d engine(s), profile %s: %d values per sample.",
+                     engine_count, profile.id, len(layout.all_fields))
+        if self.profile_switch is None or self.profile_switch[1] != profile.id:
+            if self.profile_switch is not None:
+                connection.stop_watching(self.profile_switch[0])
+            switch_id = (self.profile_switch[0] if self.profile_switch else PROFILE_SWITCH_ID_BASE) + 1
+            switches = profile_switch_layout(profile)
+            if switches.all_fields:
+                connection.watch(switch_id, switches)
+            self.profile_switch = (switch_id, profile.id)
 
     def _compose_snapshot(self, values):
         final_name = self.writer.path.name.replace(IN_PROGRESS_SUFFIX, ".csv")
-        snapshot = build_snapshot(values, self.sim_info, self.flight_number, final_name)
+        snapshot = build_snapshot(values, self.sim_info, self.flight_number, final_name,
+                                  self.profile, self.snapshot_cockpit)
         snapshot["snapshot_reason"] = self.snapshot_reason
         return snapshot
 
@@ -2176,8 +2225,10 @@ class TelemetryLogger:
         connection.setup()
         log.info("Logging started. Stop it from the Stream Deck (or Ctrl+C).")
         # A new connection starts from scratch: fresh snapshot, fresh telemetry
-        # block, and nothing is requested until MSFS says a flight is running.
+        # block and cockpit-switch watch, and nothing is requested until MSFS says a
+        # flight is running.
         self.telemetry = None
+        self.profile_switch = None
         self.snapshot_due = None
         if self.snapshot_values is not None:
             self.snapshot_reason = "reconnected"
@@ -2195,7 +2246,7 @@ class TelemetryLogger:
             if self.in_flight:
                 if self.telemetry is None and now >= self.telemetry_fallback_at:
                     log.warning("No engine count from the sim yet - reading all 4 engines.")
-                    self.use_engine_count(connection, 4)
+                    self.use_layout(connection, 4, self.profile or aircraft_profiles.generic())
                 if self.telemetry is not None and self.clock.due(now):
                     if connection.request_once(self.telemetry[0], self.telemetry[0]):
                         failed_sends = 0

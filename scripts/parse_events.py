@@ -45,6 +45,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import aircraft_profiles
 from airport_database import AirportDatabase, runway_key  # noqa: E402  (airports and runways, database/)
 
 
@@ -62,7 +63,7 @@ FLIGHTS_DIRECTORY = Path.home() / "Documents" / "Aerologger"
 AIRPORT_DATABASE_DIRECTORY = PROJECT_DIR / "database"
 FLIGHT_LOG_SUFFIX = "_flightlog.csv"
 
-RULE_VERSION = "3.6"                 # docs/event_rules.md "Rule version"
+RULE_VERSION = "3.7"                 # docs/event_rules.md "Rule version"
 SCHEMA_VERSION = "events-csv-1.0"    # docs/eventscsv_schema.md "Proposed CSV header"
 
 RAW_LOG_PATTERN = "flight_log_*.csv"
@@ -304,7 +305,6 @@ FUEL_EXHAUSTION_KG = 50.0
 # the engine's own shutdown control (the Fenix master switch) still ON. Faster than this on
 # the ground - a takeoff or landing roll - it is judged as in the air.
 ENGINE_STOP_ROLL_GS_KT = 40.0
-DEFINITIVE_FUEL_CONTROLS = {"fenix_eng_master_{i}"}
 ENGINE_FAILURE_CAUSES = {"fire", "simulated_failure", "fuel_exhaustion", "flameout"}
 # Flap lever: on the ground a sweep through the detents (FULL -> 0 after landing) is one
 # selection, so each setting must hold this long there; in the air every detent counts.
@@ -416,15 +416,12 @@ NUMERIC_COLUMNS = (
     *[f"eng_fuel_valve_{i}" for i in range(1, 5)],
     *[f"eng_on_fire_{i}" for i in range(1, 5)],
     *[f"eng_failed_{i}" for i in range(1, 5)],
-    "fenix_eng_master_1", "fenix_eng_master_2", "fenix_eng_fire_light_1", "fenix_eng_fire_light_2",
-    "light_beacon", "light_nav", "brake_parking_position", "fenix_parking_brake",
-    "gear_handle_position", "flaps_handle_index_index", "flap_lever_detent",
-    "flaps_num_handle_positions", "spoilers_armed", "spoilers_left_position",
-    "spoilers_right_position", "ap1_indicator", "ap2_indicator", "athr_indicator",
-    "appr_indicator", "autopilot_master", "autothrottle_active", "autopilot_approach_active",
-    "autopilot_approach_captured", "autopilot_glideslope_active", "apu_pct_rpm",
-    "fenix_apu_avail_light", "fenix_apu_start_on", "bleed_air_apu", "fenix_apu_bleed", "plane_touchdown_normal_velocity",
-    "gear_damage_by_speed", "overspeed_warning", "stall_warning", "gpws_warning",
+    # The shared cockpit columns (aircraft profiles); an older log's own names are read
+    # into them through the profile's legacy names (see load_samples).
+    *aircraft_profiles.COCKPIT_COLUMNS,
+    "light_beacon", "light_nav", "gear_handle_position", "flaps_num_handle_positions",
+    "spoilers_left_position", "spoilers_right_position", "apu_pct_rpm", "plane_touchdown_normal_velocity",
+    "gear_damage_by_speed", "overspeed_warning", "stall_warning",
     "left_brake_position", "right_brake_position", "rejected_takeoff_brakes_active",
     "slew_active", "sim_rate", "pause_ex1", "absolute_time", "zulu_year", "zulu_month_of_year",
     "zulu_day_of_month", "zulu_time", "sampling_rate_hz", "acceleration_vertical_mps2",
@@ -471,11 +468,16 @@ def _numbers(cells):
     return [value if math.isfinite(value) else None for value in values]
 
 
-def load_samples(path, default_engines, extra=None):
+def load_samples(path, default_engines, extra=None, profile=None):
     """The log's rows as Samples, plus the set of column names it has.
 
     `extra` ({column: []}) is filled with further columns as floats, one per
     sample, for callers that need more than the rules do.
+
+    `profile` (the aircraft's profile, generic if None) decides the cockpit columns: an
+    older log's own names (`ap1_indicator`, `fenix_parking_brake`...) are read into the
+    shared ones, and a column the profile doesn't provide or a standard one the aircraft
+    doesn't drive is read as unknown (None) - an older log may have a meaningless 0 there.
 
     The log is read a block of rows at a time and converted a column at a time:
     parsing 1.5 million cells one by one was most of the parser's running time.
@@ -487,6 +489,15 @@ def load_samples(path, default_engines, extra=None):
         header = set(fieldnames)
         width = len(fieldnames)
         where = {name: k for k, name in enumerate(fieldnames)}      # a repeated name: the last one
+        profile = profile or aircraft_profiles.generic()
+        for column, legacy in profile.aliases().items():
+            if column not in where:
+                found = next((name for name in legacy if name in where), None)
+                if found is not None:
+                    where[column] = where[found]
+        for column in profile.blank_columns():
+            where.pop(column, None)
+        header = set(where)
         wanted = [c for c in dict.fromkeys((*NUMERIC_COLUMNS, *extra, "captured_at_utc", "title"))
                   if c in where]
         places = [where[c] for c in wanted]
@@ -821,37 +832,24 @@ def spoilers_deployed(s):
     return False if both <= SPOILER_RETRACTED_PCT else None
 
 
-FENIX_FLAP_DETENTS = {0: "FLAPS_0", 1: "FLAPS_1", 2: "FLAPS_2", 3: "FLAPS_3", 4: "FLAPS_FULL"}
-# Standard handle with 5 positions (Airbus-style: 0, 1, 1+F, 2, 3, FULL).
-STANDARD_FLAP_DETENTS = {5: {0: "FLAPS_0", 1: "FLAPS_1", 2: "FLAPS_1", 3: "FLAPS_2", 4: "FLAPS_3",
-                             5: "FLAPS_FULL"},
-                         4: {0: "FLAPS_0", 1: "FLAPS_1", 2: "FLAPS_2", 3: "FLAPS_3", 4: "FLAPS_FULL"}}
+def flaps_reader(profile):
+    """FLAPS_0 ... FLAPS_FULL from the flap lever, with the profile's detent labels."""
+    return lambda s: profile.flap_label(s.flap_lever, s.flaps_num_handle_positions)
 
 
-def fenix_flaps(s):
-    return None if s.flap_lever_detent is None else FENIX_FLAP_DETENTS.get(int(round(s.flap_lever_detent)))
-
-
-def standard_flaps(s):
-    if s.flaps_handle_index_index is None or s.flaps_num_handle_positions is None:
-        return None
-    detents = STANDARD_FLAP_DETENTS.get(int(s.flaps_num_handle_positions))
-    return None if detents is None else detents.get(int(round(s.flaps_handle_index_index)))
-
-
-def engine_stop_sources(header, is_fenix):
+def engine_stop_sources(header, profile):
     """What tells an in-flight engine stop apart: column templates ("{i}" = engine number).
 
-    engine_fuel_control: the engine master switch (Fenix) or fuel valve, in order of
-    preference. A template is only trusted for an engine once it has read ON while that
+    engine_fuel_control: the engine master switch (from the aircraft profile) or fuel valve,
+    in order of preference. A template is only trusted for an engine once it has read ON while that
     engine was running - an L-var the aircraft doesn't have reads 0 all the time, and
     must not turn every flameout into a crew shutdown.
     """
     def present(templates):
         return [t for t in templates if t.format(i=1) in header]
 
-    control = present((["fenix_eng_master_{i}"] if is_fenix else []) + ["eng_fuel_valve_{i}"])
-    fire = present(["eng_on_fire_{i}"] + (["fenix_eng_fire_light_{i}"] if is_fenix else []))
+    control = present((["eng_master_{i}"] if "eng_master_1" in profile.signals else []) + ["eng_fuel_valve_{i}"])
+    fire = present(["eng_on_fire_{i}"] + (["eng_fire_{i}"] if "eng_fire_1" in profile.signals else []))
     failed = present(["eng_failed_{i}"])
     return {
         "engine_fuel_control": (control or None, ", ".join(control) + " (trusted per engine once seen ON "
@@ -864,61 +862,48 @@ def engine_stop_sources(header, is_fenix):
     }
 
 
-def build_sources(header, is_fenix):
-    """{signal: (reader or None, description)} for this aircraft and log."""
-    def fenix_or_unknown(column, what, note="verified 2026-10-27"):
-        if column in header:
-            return column_flag(column), f"{column} (Fenix cockpit variable, {note})"
-        return None, f"unknown - the Fenix doesn't drive the standard {what} SimVar and this log has no {column}"
+def build_sources(header, profile):
+    """{signal: (reader or None, description)} for this aircraft (its profile) and log."""
+    def signal(column, what):
+        sig = profile.signals.get(column)
+        if sig is None:
+            return None, f"unknown - no {what} variable for {profile.name}"
+        if column not in header:
+            return None, f"unknown - this log has no {column} ({sig.var})"
+        return column_flag(column), sig.describe(profile.name)
 
-    if is_fenix:
-        if "fenix_apu_avail_light" in header or "fenix_apu_start_on" not in header:
-            apu_running = fenix_or_unknown("fenix_apu_avail_light", "APU")
-        else:
-            # The 2026-10-27 logger recorded the AVAIL light under this name.
-            apu_running = fenix_or_unknown("fenix_apu_start_on", "APU",
-                                           "the APU AVAIL light, logged under the old name")
-        sources = {
-            "parking_brake": fenix_or_unknown("fenix_parking_brake", "parking brake"),
-            "apu_running": apu_running,
-            "apu_bleed": fenix_or_unknown("fenix_apu_bleed", "APU bleed"),
-            "ap1": (column_flag("ap1_indicator"), "ap1_indicator (Fenix FCU AP1 light)"),
-            "ap2": (column_flag("ap2_indicator"), "ap2_indicator (Fenix FCU AP2 light)"),
-            "autothrust": fenix_or_unknown("athr_indicator", "autothrottle"),
-            "approach_mode": fenix_or_unknown("appr_indicator", "approach mode"),
-            "loc_captured": (None, "unsupported on the Fenix - no recorded localizer-capture state"),
-            "glideslope": (None, "unsupported on the Fenix - AUTOPILOT GLIDESLOPE ACTIVE isn't driven"),
-            "spoilers_armed": (None, "unsupported on the Fenix - SPOILERS ARMED isn't driven"),
-            "flaps": (fenix_flaps, "flap_lever_detent (Fenix flap lever 0/1/2/3/FULL)"),
-        }
+    if "apu_available" in profile.signals:
+        apu_running = signal("apu_available", "APU")
+    elif "apu_pct_rpm" in header:
+        apu_running = (apu_from_rpm, "apu_pct_rpm (>=95% running, <=1% off)")
     else:
-        sources = {
-            "parking_brake": (column_flag("brake_parking_position"), "brake_parking_position"),
-            "apu_running": (apu_from_rpm, "apu_pct_rpm (>=95% running, <=1% off)"),
-            "apu_bleed": (column_flag("bleed_air_apu"), "bleed_air_apu"),
-            "ap1": (column_flag("autopilot_master"), "autopilot_master"),
-            "ap2": (None, "unsupported - no standard AP2 SimVar"),
-            "autothrust": (column_flag("autothrottle_active"),
-                           "autothrottle_active (engagement only; 'off' can't be told from 'armed')"),
-            "approach_mode": (column_flag("autopilot_approach_active"), "autopilot_approach_active"),
-            "loc_captured": (column_flag("autopilot_approach_captured"), "autopilot_approach_captured"),
-            "glideslope": (column_flag("autopilot_glideslope_active"), "autopilot_glideslope_active"),
-            "spoilers_armed": (column_flag("spoilers_armed"), "spoilers_armed"),
-            "flaps": (standard_flaps, "flaps_handle_index_index + flaps_num_handle_positions"),
-        }
-    sources["gpws"] = (column_flag("gpws_warning"), "gpws_warning (validate on your aircraft)")
-    sources.update(engine_stop_sources(header, is_fenix))
+        apu_running = (None, f"unknown - no APU variable for {profile.name}")
+    if "flap_lever" in profile.signals and "flap_lever" in header:
+        flaps = (flaps_reader(profile), profile.signals["flap_lever"].describe(profile.name) + " - "
+                 + ("detents " + "/".join(profile.flap_detents.values()) if profile.flap_detents
+                    else "standard detents by flaps_num_handle_positions"))
+    else:
+        flaps = signal("flap_lever", "flap lever")
+    sources = {
+        "parking_brake": signal("parking_brake", "parking brake"),
+        "apu_running": apu_running,
+        "apu_bleed": signal("apu_bleed", "APU bleed"),
+        "ap1": signal("ap1_engaged", "AP1"),
+        "ap2": signal("ap2_engaged", "AP2"),
+        "autothrust": signal("athr_engaged", "autothrust"),
+        "approach_mode": signal("appr_mode", "approach mode"),
+        "loc_captured": signal("loc_captured", "localizer-capture"),
+        "glideslope": signal("gs_captured", "glideslope-capture"),
+        "spoilers_armed": signal("spoilers_armed", "ground-spoilers-armed"),
+        "flaps": flaps,
+        "gpws": (signal("gpws_warning", "GPWS warning") if "gpws_warning" in profile.signals else
+                 (None, f"unknown - no GPWS warning variable for {profile.name} (the standard GPWS WARNING "
+                        "only says a GPWS is installed, not that it is warning)")),
+    }
+    sources.update(engine_stop_sources(header, profile))
     sources["runway"] = ((column_flag("on_any_runway"), "on_any_runway (ON ANY RUNWAY)")
                          if "on_any_runway" in header
                          else (None, "unknown - this log has no on_any_runway; landing roll ends at taxi speed"))
-    # A source whose column isn't in this log at all is unknown, not "off".
-    columns_used = {"ap1": "ap1_indicator" if is_fenix else "autopilot_master",
-                    "loc_captured": "autopilot_approach_captured",
-                    "glideslope": "autopilot_glideslope_active", "gpws": "gpws_warning",
-                    "approach_mode": None if is_fenix else "autopilot_approach_active"}
-    for name, column in columns_used.items():
-        if column and column not in header and sources[name][0] is not None:
-            sources[name] = (None, f"unknown - this log has no {column}")
     return sources
 
 
@@ -930,28 +915,35 @@ FUEL_FLOW_REPORTED_KG_H = 1.0        # engines running but every reading at or b
 SIGNAL_CHECK_MIN_SAMPLES = 20
 
 
-def engine_fuel_flow_reported(samples):
-    """False when the engines ran but their fuel flow never read above ~0 (not driven)."""
+def engine_fuel_flow_reported(samples, profile=None):
+    """False when the aircraft doesn't drive engine fuel flow: its profile says so, or the
+    engines ran but their fuel flow never read above ~0 (or was never there)."""
+    if profile is not None and "engine_fuel_flow" in profile.not_driven:
+        return False
     running = [s for s in samples if any_engine_running(s) is True]
+    if len(running) < SIGNAL_CHECK_MIN_SAMPLES:
+        return True
     flows = [f for f in map(total_fuel_flow, running) if f is not None]
-    return not (len(flows) >= SIGNAL_CHECK_MIN_SAMPLES and max(flows) <= FUEL_FLOW_REPORTED_KG_H)
+    return bool(flows) and max(flows) > FUEL_FLOW_REPORTED_KG_H
 
 
-def check_signals(samples, sources, is_fenix):
+def check_signals(samples, sources, profile):
     """Mark signals this aircraft evidently doesn't drive as unknown, before detection.
 
     Add-on aircraft leave some standard SimVars at a fixed value or use them for
     something else (iniBuilds A350, 30 Nov 2026: engine fuel flow 0 all flight, APU
     RPM 100% all flight with the APU never started, GPWS WARNING reading 2 on a
     normal approach). Read as real, they make a defuel out of the fuel burn, an APU
-    bleed in the climb and GPWS warnings. Returns whether engine fuel flow is
+    bleed in the climb and GPWS warnings. A profile names what it knows; this catches
+    the rest, for aircraft without a profile. Returns whether engine fuel flow is
     reported; `sources` is updated in place (the reason goes into the report).
     """
-    fuel_flow_reported = engine_fuel_flow_reported(samples)
+    fuel_flow_reported = engine_fuel_flow_reported(samples, profile)
     sources["engine_fuel_flow"] = (
         (total_fuel_flow, "engine_n_fuel_flow_kg_h (running engines only)") if fuel_flow_reported else
-        (None, "not reported - engine fuel flow read 0 all the time the engines ran: fuel used comes from "
-               "the fuel on board only, and no defuel is detected while an engine runs"))
+        (None, ("not driven by " + profile.name if "engine_fuel_flow" in profile.not_driven else
+                "not reported - engine fuel flow read 0 all the time the engines ran")
+         + ": fuel used comes from the fuel on board only, and no defuel is detected while an engine runs"))
 
     # APU RPM stuck at one non-zero value through a whole flight (an APU that is really
     # off reads 0; one that runs is started or stopped at some point).
@@ -963,8 +955,9 @@ def check_signals(samples, sources, is_fenix):
             sources["apu_running"] = (None, f"unknown - apu_pct_rpm stayed at {rpms[0]:g}% for the whole "
                                             "flight: this aircraft doesn't drive it")
 
-    # APU bleed air needs a running APU (the Fenix bleed switch is verified on its own).
-    if not is_fenix and sources["apu_bleed"][0] is not None:
+    # APU bleed air needs a running APU (where the profile says its bleed signal needs one).
+    bleed_signal = profile.signals.get("apu_bleed")
+    if bleed_signal is not None and bleed_signal.needs_apu and sources["apu_bleed"][0] is not None:
         apu, bleed = sources["apu_running"][0], sources["apu_bleed"][0]
         if apu is None:
             sources["apu_bleed"] = (None, "unknown - bleed_air_apu can't be trusted without a known APU "
@@ -976,17 +969,8 @@ def check_signals(samples, sources, is_fenix):
                     return on
                 running = apu(s)
                 return True if running is True else (False if running is False else None)
-            sources["apu_bleed"] = (apu_bleed, "bleed_air_apu, counted only while the APU runs "
-                                               "(apu_pct_rpm)")
+            sources["apu_bleed"] = (apu_bleed, sources["apu_bleed"][1] + ", counted only while the APU runs")
 
-    # GPWS WARNING is on/off: any other reading means the aircraft uses it for something else.
-    if sources["gpws"][0] is not None:
-        odd = sorted({s.gpws_warning for s in samples
-                      if s.gpws_warning is not None and s.gpws_warning not in (0, 1)})
-        if odd:
-            sources["gpws"] = (None, "unknown - gpws_warning read " + ", ".join(f"{v:g}" for v in odd[:3])
-                                     + " (not a 0/1 warning state): this aircraft uses the SimVar for "
-                                       "something else")
     return fuel_flow_reported
 
 
@@ -1107,7 +1091,8 @@ class Timeline:
             self.gap[k] = self.gap[k - 1] + gap
             fuel_bad = dt > 0 and (not fuel_flow_reported or ff_a is None or ff_b is None)
             self.fuel_gap[k] = self.fuel_gap[k - 1] + (1 if gap or fuel_bad else 0)
-            self.fuel[k] = self.fuel[k - 1] + (0.0 if fuel_bad else (ff_a + ff_b) / 2 * dt / 3600)
+            no_flow = fuel_bad or ff_a is None or ff_b is None
+            self.fuel[k] = self.fuel[k - 1] + (0.0 if no_flow else (ff_a + ff_b) / 2 * dt / 3600)
             self.vs[k] = self.vs[k - 1] + ((a.vertical_speed_fpm or 0) + (b.vertical_speed_fpm or 0)) / 2 * dt
             self.gs[k] = self.gs[k - 1] + ((a.ground_speed_kt or 0) + (b.ground_speed_kt or 0)) / 2 * dt
             d, d_bad = self._distance(a, b, dt)
@@ -1182,7 +1167,7 @@ class Timeline:
 # ACCIDENTAL CONTROL MOVEMENTS - a lever moved and put straight back is no event
 # =============================================================================
 
-def ignore_control_slips(samples, timeline, sources, is_fenix):
+def ignore_control_slips(samples, timeline, sources):
     """Take accidental lever / switch movements out of the samples, before detection.
 
     A control that leaves a position and is back in it within CONTROL_FLICK_S was knocked
@@ -1196,7 +1181,6 @@ def ignore_control_slips(samples, timeline, sources, is_fenix):
     go-around or phase change built on it. Returns what was ignored, for the report.
     """
     flaps = sources["flaps"][0]
-    brake = "fenix_parking_brake" if is_fenix else "brake_parking_position"
 
     def airborne(run):
         return all(s.on_ground is False for s in run)
@@ -1219,11 +1203,11 @@ def ignore_control_slips(samples, timeline, sources, is_fenix):
     flick = lambda run, position, came_from: CONTROL_FLICK_S
     # The flaps come first: the gear rule reads them. (control, column, limit, position names)
     controls = [
-        ("flaps", "flap_lever_detent" if is_fenix else "flaps_handle_index_index", flaps_limit, None),
+        ("flaps", "flap_lever", flaps_limit, None),
         ("gear", "gear_handle_position", gear_limit, {0: "up", 1: "down"}),
-        ("parking_brake", brake, brake_limit, {0: "released", 1: "set"}),
+        ("parking_brake", "parking_brake", brake_limit, {0: "released", 1: "set"}),
         ("spoilers_armed", "spoilers_armed", flick, {0: "disarmed", 1: "armed"}),
-        ("apu_bleed", "fenix_apu_bleed" if is_fenix else "bleed_air_apu", flick, {0: "off", 1: "on"}),
+        ("apu_bleed", "apu_bleed", flick, {0: "off", 1: "on"}),
     ]
     ignored = []
     for control, column, limit, names in controls:
@@ -1331,10 +1315,15 @@ class StateChange:
 # =============================================================================
 
 class FlightEventDetector:
-    def __init__(self, samples, timeline, sources, plan=None, airports=None):
+    def __init__(self, samples, timeline, sources, plan=None, airports=None, profile=None):
         self.samples = samples
         self.tl = timeline
         self.sources = sources
+        self.profile = profile or aircraft_profiles.generic()
+        # An engine fuel control that proves a crew shutdown (a master switch, not a fuel valve).
+        self.definitive_controls = {"eng_master_{i}"} if any(
+            sig.definitive for column, sig in self.profile.signals.items() if column.startswith("eng_master_")) \
+            else set()
         self.plan = plan               # SimBrief plan (load_flight_plan) or None
         self.airports = airports       # AirportDatabase, or None (then only the plan is used)
         self.landing_place = None      # where the latest landing was (_place)
@@ -1390,7 +1379,7 @@ class FlightEventDetector:
             ("ap2", src["ap2"][0], 0.5, "op", "AP2_ENGAGED", "AP2_DISENGAGED", None),
             # Generic AUTOTHROTTLE ACTIVE can't tell "off" from "armed": engagement only.
             ("autothrust", src["autothrust"][0], 0.5, "op", "AUTOTHRUST_ENGAGED",
-             "AUTOTHRUST_DISENGAGED" if self._is_fenix_source("autothrust") else None, None),
+             "AUTOTHRUST_DISENGAGED" if self._off_is_disengaged("athr_engaged") else None, None),
             ("approach_mode", src["approach_mode"][0], 0.5, "op", "APPROACH_MODE_ACTIVE", None, None),
             ("loc", src["loc_captured"][0], 0.5, "op", "LOC_CAPTURED", None, None),
             ("glideslope", src["glideslope"][0], 0.5, "op", "GLIDESLOPE_CAPTURED", None, None),
@@ -1425,8 +1414,10 @@ class FlightEventDetector:
             return {"status": "armed"}
         return None
 
-    def _is_fenix_source(self, name):
-        return "Fenix" in self.sources[name][1]
+    def _off_is_disengaged(self, column):
+        """True when the signal reading 0 means 'off' (not merely 'not armed / not active')."""
+        sig = self.profile.signals.get(column)
+        return sig is not None and sig.off_is_disengaged
 
     @staticmethod
     def _engine_reader(i):
@@ -1533,7 +1524,7 @@ class FlightEventDetector:
             column = trusted[0].format(i=n)
             cut = any(flag(getattr(self.samples[k], column)) is False for k in range(onset, now_index + 1))
             fuel_control, signal = ("cut_off" if cut else "on"), column
-            definitive = trusted[0] in DEFINITIVE_FUEL_CONTROLS
+            definitive = trusted[0] in self.definitive_controls
         else:
             fuel_control, signal, definitive = "unknown", "none", False
         fob = s.fuel_total_kg
@@ -2293,8 +2284,7 @@ class FlightEventDetector:
         # configured (gear or flaps) or has APPR armed below 5,000 ft above the runway.
         appr_reader = self.sources["approach_mode"][0]
         appr = appr_reader(s) if appr_reader else None
-        configured = (gear_down is True or (s.flap_lever_detent or 0) > 0
-                      or (s.flaps_handle_index_index or 0) > 0)
+        configured = gear_down is True or (s.flap_lever or 0) > 0
         if not self.approach_active:
             if h["approach"].update(self.lifted and self.descended and hl < APPROACH_HEIGHT_FT
                                     and (configured or appr is True), i, t) is not None:
@@ -3057,8 +3047,7 @@ def refine_phase(phase, s):
             return "approach"
         return phase
     if phase == "descent":
-        configured = flag(s.gear_handle_position) or (s.flap_lever_detent or 0) > 0 \
-            or (s.flaps_handle_index_index or 0) > 0
+        configured = flag(s.gear_handle_position) or (s.flap_lever or 0) > 0
         if configured and landing_height < APPROACH_HEIGHT_FT:
             return "approach"
     return phase
@@ -3173,22 +3162,51 @@ def find_raw_logs():
     return sorted(old) + sorted(new)
 
 
+def ignore_fire_test(samples, profile):
+    """A fire test lights every fire light: no engine fire while it runs."""
+    if "fire_test" not in profile.signals:
+        return
+    for s in samples:
+        if flag(s.fire_test):
+            for n in range(1, 5):
+                if getattr(s, f"eng_fire_{n}") is not None:
+                    setattr(s, f"eng_fire_{n}", 0.0)
+
+
+def log_title(log_path, rows=200):
+    """The aircraft title in the first rows of a log (older logs carry it per row), or ""."""
+    with open(log_path, newline="", encoding="utf-8") as f:
+        for row in itertools.islice(csv.DictReader(f), rows):
+            if (row.get("title") or "").strip():
+                return row["title"].strip()
+    return ""
+
+
+def profile_for_log(log_path, snapshot=None):
+    """(profile, title, how it was chosen) for a log: the profile the logger recorded in the
+    snapshot, else the one matching the aircraft title / aircraft.cfg, else generic."""
+    aircraft = (snapshot or {}).get("aircraft") or {}
+    recorded = ((snapshot or {}).get("aircraft_profile") or {}).get("id")
+    title = aircraft.get("title") or log_title(log_path)
+    profile = aircraft_profiles.match_profile(title, aircraft.get("aircraft_cfg"), recorded)
+    how = "recorded by the logger" if recorded and profile.id == recorded else "matched from the aircraft"
+    return profile, title, how
+
+
 def process(log_path):
     log_path = Path(log_path).resolve()
     snapshot, snapshot_path = load_snapshot(log_path)
     default_engines = int((snapshot or {}).get("aircraft", {}).get("number_of_engines") or 2)
-    samples, header = load_samples(log_path, default_engines)
+    profile, title, profile_how = profile_for_log(log_path, snapshot)
+    samples, header = load_samples(log_path, default_engines, profile=profile)
     if not samples:
         raise ValueError("the log has no rows")
+    ignore_fire_test(samples, profile)
     plan = load_flight_plan(log_path)
     runway_elevations = assign_heights(samples, plan)
 
-    title = ((snapshot or {}).get("aircraft") or {}).get("title") \
-        or next((s.title for s in samples if s.title), "") or ""
-    aircraft_cfg = ((snapshot or {}).get("aircraft") or {}).get("aircraft_cfg") or ""
-    is_fenix = "fenix" in title.lower() or "fnx" in aircraft_cfg.lower()
-    sources = build_sources(header, is_fenix)
-    fuel_flow_reported = check_signals(samples, sources, is_fenix)
+    sources = build_sources(header, profile)
+    fuel_flow_reported = check_signals(samples, sources, profile)
 
     flight_uuid = (snapshot or {}).get("flight_uuid") or (snapshot or {}).get("session", {}).get("flight_uuid")
     derived_uuid = flight_uuid is None
@@ -3204,7 +3222,8 @@ def process(log_path):
         "flight_id": flight_uuid,
         "flight_id_source": ("derived from the log file name (no snapshot with a flight_uuid)"
                              if derived_uuid else "snapshot flight_uuid"),
-        "aircraft": {"title": title or None, "profile": "fenix_a320" if is_fenix else "generic"},
+        "aircraft": {"title": title or None, "profile": profile.id, "profile_name": profile.name,
+                     "profile_version": profile.version, "profile_chosen": profile_how},
         "sign_convention": "pitch_deg nose-up positive; bank_deg right-wing-down positive",
         "data_sources": {name: description for name, (_, description) in sources.items()},
         "flight_plan": ({"file": plan["file"], "origin": plan["origin"]["icao"],
@@ -3227,7 +3246,7 @@ def process(log_path):
         if sources[name][0] is None:
             for event_id in events:
                 report["unsupported_events"][event_id] = sources[name][1]
-    if sources["autothrust"][0] is not None and "Fenix" not in sources["autothrust"][1]:
+    if sources["autothrust"][0] is not None and not profile.signals["athr_engaged"].off_is_disengaged:
         report["unsupported_events"]["AUTOTHRUST_DISENGAGED"] = (
             "generic AUTOTHROTTLE ACTIVE can't distinguish 'off' from 'armed'")
     if sources["engine_fuel_control"][0] is None:
@@ -3239,9 +3258,9 @@ def process(log_path):
                                "condition, and TAXI_IN_ENDED is placed at the start of the final stop.")
 
     timeline = Timeline(samples, fuel_flow_reported)
-    report["ignored_control_movements"] = ignore_control_slips(samples, timeline, sources, is_fenix)
+    report["ignored_control_movements"] = ignore_control_slips(samples, timeline, sources)
     airports = AirportDatabase(AIRPORT_DATABASE_DIRECTORY)
-    detector = FlightEventDetector(samples, timeline, sources, plan, airports)
+    detector = FlightEventDetector(samples, timeline, sources, plan, airports, profile)
     events = detector.run() + lifecycle_events(samples, snapshot, sources, report)
     events.sort(key=lambda e: (e.onset, EVENT_ORDER[e.event_id]))
     # Rejected takeoff analysis (also in the event's details), easy to find in the report.

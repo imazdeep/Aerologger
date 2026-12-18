@@ -56,6 +56,8 @@ from datetime import datetime, timedelta, timezone
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
+import aircraft_profiles
+
 
 # =============================================================================
 # SETTINGS
@@ -264,17 +266,31 @@ def engine_count(row, default):
     return 4 if count is None else int(min(max(count, 0), 4))
 
 
-def snapshot_engine_count(raw_path):
-    """NUMBER OF ENGINES from the flight's <key>_snapshot.json, or None."""
-    if not (raw_path.name.endswith(FLIGHT_LOG_SUFFIX) and raw_path.parent.name == "logs"):
-        return None
-    key = raw_path.name[:-len(FLIGHT_LOG_SUFFIX)]
+def load_snapshot(raw_path):
+    """The flight's snapshot (<key>_snapshot.json, or flight_log_<start>.snapshot.json), or {}."""
+    if raw_path.name.endswith(FLIGHT_LOG_SUFFIX) and raw_path.parent.name == "logs":
+        path = raw_path.with_name(f"{raw_path.name[:-len(FLIGHT_LOG_SUFFIX)]}_snapshot.json")
+    else:
+        path = raw_path.with_name(raw_path.name[:-len(".csv")] + ".snapshot.json")
     try:
-        with open(raw_path.with_name(f"{key}_snapshot.json"), encoding="utf-8") as f:
-            count = (json.load(f).get("aircraft") or {}).get("number_of_engines")
-    except (OSError, ValueError, AttributeError):
-        return None
+        with open(path, encoding="utf-8") as f:
+            snapshot = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    return snapshot if isinstance(snapshot, dict) else {}
+
+
+def snapshot_engine_count(snapshot):
+    """NUMBER OF ENGINES from the flight's snapshot, or None."""
+    count = (snapshot.get("aircraft") or {}).get("number_of_engines")
     return count if isinstance(count, (int, float)) and count > 0 else None
+
+
+def aircraft_profile(snapshot, first_title=""):
+    """The aircraft's profile: the one the logger recorded, else matched from the aircraft."""
+    aircraft = snapshot.get("aircraft") or {}
+    return aircraft_profiles.match_profile(aircraft.get("title") or first_title, aircraft.get("aircraft_cfg"),
+                                           (snapshot.get("aircraft_profile") or {}).get("id"))
 
 
 def engine(column, index):
@@ -484,7 +500,13 @@ def process_log(raw_path, spec, include_units):
 
     hash_before = sha256(raw_path)
     ctx = flight_context(raw_path)
-    default_engines = snapshot_engine_count(raw_path)
+    snapshot = load_snapshot(raw_path)
+    default_engines = snapshot_engine_count(snapshot)
+    # Standard SimVars the aircraft doesn't drive (e.g. the A350's engine fuel flow, always 0
+    # in older logs) are written blank - unknown - like the logger leaves them now.
+    with open(raw_path, newline="", encoding="utf-8") as f:
+        first_title = next((r.get("title") or "" for r in csv.DictReader(f)), "")
+    not_driven = aircraft_profile(snapshot, first_title).not_driven_columns()
     columns = build_columns(spec, include_units)
     expected_header = [name for _, name in spec]
 
@@ -513,6 +535,9 @@ def process_log(raw_path, spec, include_units):
                 # Keep the row anyway: map what is there.
                 problems.append(f"row {rows_in}: {len(cells)} cells, header has {len(raw_header)}")
             row = dict(zip(raw_header, cells))
+            for column in not_driven:
+                if column in row:
+                    row[column] = ""
             ctx["engines"] = engine_count(row, default_engines)   # for the 25 engine fields
             writer.writerow([fmt(read(row, ctx)) for _, read, fmt in columns])
 

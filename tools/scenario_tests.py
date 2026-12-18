@@ -144,6 +144,46 @@ def flight_copy(folder, source, key):
     return flight / "logs" / f"{key}_flightlog.csv"
 
 
+LOGGED_COLUMNS = ("captured_at_utc", "flight_phase", "sampling_rate_hz", "pause_ex1", "recv_quit",
+                  "recv_exception", "gps_approach_approach_id", "flight_id")
+
+
+def new_format_copy(folder, source, key):
+    """The flight as the logger writes it now (aircraft profiles): the logger's own header,
+    the cockpit columns filled from the profile's variables (read from the older log's own
+    names), and every value the logger no longer reads for this aircraft left blank."""
+    log = source / "logs" / f"{key}_flightlog.csv"
+    with open(source / "logs" / f"{key}_snapshot.json", encoding="utf-8") as f:
+        snapshot = json.load(f)
+    profile, _, _ = pe.profile_for_log(log, snapshot)
+    engines = int((snapshot.get("aircraft") or {}).get("number_of_engines") or 4)
+    layout = logger.telemetry_layout(engines, profile)
+    read = {c for field in layout.all_fields for c in logger.field_columns(field)} | set(LOGGED_COLUMNS)
+    aliases = profile.aliases()
+    header_old, rows = read_log(log)
+    where = {c: k for k, c in enumerate(header_old)}
+    header = logger.build_header()
+
+    def cell(row, column):
+        if column in profile.signals:
+            for name in [column, *aliases.get(column, [])]:
+                if name in where:
+                    return row[where[name]]
+            return ""
+        if column in read and column in where:
+            return row[where[column]]
+        return ""
+    flight = folder / key
+    write_log(flight / "logs" / f"{key}_flightlog.csv", header, [[cell(r, c) for c in header] for r in rows])
+    snapshot["aircraft_profile"] = profile.summary()
+    with open(flight / "logs" / f"{key}_snapshot.json", "w", encoding="utf-8") as f:
+        json.dump(snapshot, f)
+    (flight / "analysis").mkdir(parents=True, exist_ok=True)
+    for plan in (source / "analysis").glob("*_flightplan.xml"):
+        shutil.copy(plan, flight / "analysis")
+    return flight / "logs" / f"{key}_flightlog.csv"
+
+
 def plan_block(plan, tag, **values):
     """Replace <name>...</name> values inside the plan's first <tag> block."""
     start = plan.index(f"<{tag}>")
@@ -404,9 +444,11 @@ def test_flights(tmp):
         sources = p.report["data_sources"]
         check("a350", "A350: fuel burn is no DEFUELING, no APU bleed, no GPWS warning",
               not any(p.count(e) for e in ("DEFUELING", "APU_BLEED_ON", "APU_BLEED_OFF", "GPWS_WARNING")), p.ids)
-        check("a350", "A350: fuel flow, APU and GPWS marked as not driven in the report",
-              sources["engine_fuel_flow"].startswith("not reported") and sources["apu_running"].startswith("unknown")
-              and sources["gpws"].startswith("unknown"), sources)
+        check("a350", "A350: fuel flow, APU and GPWS marked as not driven / unknown in the report",
+              sources["engine_fuel_flow"].startswith("not driven by iniBuilds A350")
+              and sources["apu_running"].startswith("unknown") and sources["gpws"].startswith("unknown"), sources)
+        check("a350", "A350: inibuilds_a350 profile chosen", p.report["aircraft"]["profile"] == "inibuilds_a350",
+              p.report["aircraft"])
         toc = p.one("TOC")
         check("a350", "A350: climb fuel from the fuel on board (not 0)",
               (toc.get("climb_fuel_used_kg") or 0) > 1000, toc)
@@ -462,6 +504,65 @@ def test_flights(tmp):
               p.report.get("rejected_takeoffs"))
 
 
+def profiles_and_logger():
+    print("\nAircraft profiles and what the logger reads")
+    import aircraft_profiles as ap
+    cases = (("fenix_a320", "Fenix A320 - British Airways", r"SimObjects\Airplanes\FNX_320_IAE_SL\aircraft.CFG"),
+             ("inibuilds_a350", "Airbus A350-1000 British Airways (G-XWBB)",
+              r"SimObjects\Airplanes\inibuilds-aircraft-a350-1000\aircraft.CFG"),
+             ("generic", "Cessna Skyhawk G1000 Asobo", r"SimObjects\Airplanes\Asobo_C172SP_AS1000\aircraft.CFG"))
+    for expected, title, cfg in cases:
+        profile = ap.match_profile(title, cfg)
+        check("profiles", f"{title.split(' -')[0]}: profile {expected}", profile.id == expected, profile.id)
+        simvars = {f.simvar for f in logger.telemetry_layout(2, profile).all_fields}
+        others = {var for other in ap.load_profiles().values() if other.id != profile.id
+                  for var, _, _ in other.cockpit_vars() if var.startswith("L:")} - {
+                  var for var, _, _ in profile.cockpit_vars()}
+        check("profiles", f"{expected}: reads its own cockpit variables and no other aircraft's",
+              {v for v, _, _ in profile.cockpit_vars()} <= simvars and not (simvars & others), simvars & others)
+        check("profiles", f"{expected}: GPWS WARNING not read",
+              "GPWS WARNING" not in simvars | {f.simvar for f in logger.SWITCH_LAYOUT.all_fields}
+              | {f.simvar for f in logger.profile_switch_layout(profile).all_fields})
+        skipped = profile.not_driven_columns() & {f.column for f in logger.telemetry_layout(2, profile).all_fields}
+        check("profiles", f"{expected}: SimVars it doesn't drive aren't read", not skipped, skipped)
+    a350 = ap.load_profiles()["inibuilds_a350"]
+    snap = logger.build_snapshot({"captured_at_utc": "2026-12-18T10:00:00Z", "title": "A350", "apu_pct_rpm": 100.0,
+                                  "brake_parking_position": 1.0}, {}, "TEST1", "x.csv", a350,
+                                 {"apu_available": 0.0, "apu_master": 0.0, "parking_brake": 1.0})
+    check("profiles", "snapshot: A350 APU from its own variables (off), not the stuck APU RPM (100 %)",
+          snap["configuration"]["apu_state"] == "off" and snap["configuration"]["apu_rpm_pct"] is None
+          and snap["configuration"]["parking_brake"] == "set" and snap["aircraft_profile"]["id"] == "inibuilds_a350",
+          snap["configuration"])
+    header = logger.build_header()
+    check("profiles", "one CSV header for every aircraft, with the cockpit columns and no gpws/fenix columns",
+          all(c in header for c in ap.COCKPIT_COLUMNS) and not any(c.startswith("fenix_") for c in header)
+          and header.count("gpws_warning") == 1, [c for c in header if "fenix" in c])
+
+
+def new_log_format(tmp):
+    print("\nNew log format (aircraft profiles) gives the same results as the older logs")
+    import process_telemetry as pt
+    for key in ("BAW0085_301120261714z", "NAV0000_091220262046z", "BAW3455_181220262113z"):
+        source = find_test_flight(key)
+        if source is None:
+            print(f"  skipped  {key}: not found")
+            continue
+        old_log, new_log = flight_copy(tmp / "fmt_old", source, key), new_format_copy(tmp / "fmt_new", source, key)
+        old, new = Parsed(old_log), Parsed(new_log)
+        strip = lambda rows: [{c: v for c, v in r.items() if c != "d"} for r in rows]
+        check("format", f"{key}: same events, details and record IDs", strip(old.rows) == strip(new.rows),
+              [(a["event_id"], b["event_id"]) for a, b in zip(old.rows, new.rows) if a != b][:3])
+        header_ok = read_log(new_log)[0] == logger.build_header()
+        check("format", f"{key}: new log has the logger's header (same columns for every aircraft)", header_ok)
+        spec = pt.load_spec(pt.SPEC_FILE)
+        outputs = [pt.process_log(log, spec, False)["output"] for log in (old_log, new_log)]
+        same = [read_log(Path(o))[1] for o in outputs]
+        check("format", f"{key}: same processed telemetry", same[0] == same[1])
+        rows = [fs.build_summary(fs.Flight(log))[0] for log in (old_log, new_log)]
+        diff = {c: (rows[0][c], rows[1][c]) for c in rows[0] if rows[0][c] != rows[1][c] and c != "generated_at_utc"}
+        check("format", f"{key}: same flight summary", not diff, diff)
+
+
 def main():
     have_live = (LIVE / "logs" / f"{LIVE_KEY}_flightlog.csv").is_file()
     saved_output = pe.OUTPUT_DIRECTORY
@@ -478,6 +579,8 @@ def main():
                 print(f"\nskipped: the 29 Oct flight isn't in {LIVE}")
             refuelling(tmp)
             test_flights(tmp)
+            profiles_and_logger()
+            new_log_format(tmp)
             if have_live:
                 summaries(tmp)
         finally:

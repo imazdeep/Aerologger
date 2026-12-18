@@ -126,7 +126,16 @@ and configuration, speed and thrust are used too: level flight only counts as cr
 initial climb lasts while low or still in takeoff configuration, and slowing below 230 kt with
 flaps out near the destination is an approach.
 
-Each row also records `flight_phase` and `sampling_rate_hz`. The logger asks the sim for one
+Each row also records `flight_phase` and `sampling_rate_hz`.
+
+## Aircraft profiles
+Add-on aircraft keep much of their cockpit state in their own variables (the Fenix's `L:I_FCU_AP1`, the
+iniBuilds A350's `L:INI_ap1_on`). One profile per aircraft in `profiles/` says where it keeps each piece
+(autopilot, A/THR, APU, engine masters, parking brake, flap lever...) and which standard SimVars it doesn't
+drive. The logger picks the profile from the loaded aircraft and reads only that aircraft's variables into
+the same cockpit columns for every aircraft (blank = not provided). Profiles: `fenix_a320`,
+`inibuilds_a350`, `generic` (any other aircraft, standard SimVars). To add an aircraft: a new JSON file -
+see `docs/aircraft_variables.md`. The logger asks the sim for one
 sample each time a row is due, rather than streaming every sim frame, to keep CPU use low.
 
 ## Flight snapshot

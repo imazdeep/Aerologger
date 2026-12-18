@@ -1,0 +1,32 @@
+{
+  "id": "inibuilds_a350",
+  "name": "iniBuilds A350 (MSFS 2020)",
+  "version": 1,
+  "match": {
+    "aircraft_cfg": ["inibuilds-aircraft-a350"],
+    "title": ["a350"]
+  },
+  "notes": "The L:INI_ names come from MobiFlight HubHop (A350 2020 presets, community) and are unverified until a flight shows them changing. Seen on 30 Nov 2026: engine fuel flow 0 all flight, APU PCT RPM 100 % all flight with the APU never started, BLEED AIR APU switching by itself, AUTOPILOT MASTER / AUTOTHROTTLE ACTIVE 0 all flight, GPWS WARNING reading 2. The standard parking brake, flap handle and engine fuel valves work.",
+  "cockpit": {
+    "ap1_engaged": {"var": "L:INI_ap1_on", "source": "MobiFlight HubHop A350 2020"},
+    "ap2_engaged": {"var": "L:INI_ap2_on", "source": "MobiFlight HubHop A350 2020"},
+    "athr_engaged": {"var": "L:INI_ATHR_LIGHT", "source": "MobiFlight HubHop A350 2020"},
+    "fd_on": {"var": "L:INI_FD_ON", "source": "MobiFlight HubHop A350 2020"},
+    "loc_mode": {"var": "L:INI_MCU_LOC_LIGHT", "source": "MobiFlight HubHop A350 2020"},
+    "appr_mode": {"var": "L:INI_MCU_LAND_LIGHT", "source": "MobiFlight HubHop A350 2020"},
+    "apu_master": {"var": "L:INI_APU_MASTER_SWITCH", "source": "MobiFlight HubHop A350 2020"},
+    "apu_available": {"var": "L:INI_APU_AVAILABLE", "source": "MobiFlight HubHop A350 2020"},
+    "apu_bleed": {"var": "L:INI_AIR_BLEED_APU", "source": "MobiFlight HubHop A350 2020"},
+    "eng_fire_{n}": {"var": "L:INI_ENG_{n}_FIRE", "engines": [1, 2], "source": "MobiFlight HubHop A350 2020"},
+    "fire_test": {"var": "L:INI_FIRE_TEST", "source": "MobiFlight HubHop A350 2020"},
+    "parking_brake": {"var": "BRAKE PARKING POSITION", "unit": "bool", "verified": "2026-11-30",
+                      "legacy": ["brake_parking_position"]},
+    "flap_lever": {"var": "FLAPS HANDLE INDEX", "unit": "number", "verified": "2026-11-30",
+                   "legacy": ["flaps_handle_index_index"]},
+    "autobrake_armed": {"var": "L:INI_AUTOBRAKE_ARMED", "source": "MobiFlight HubHop A350 2020"},
+    "master_warning": {"var": "L:INI_MASTER_WARNING_CAPT_TOP", "source": "MobiFlight HubHop A350 2020"},
+    "master_caution": {"var": "L:INI_MASTER_CAUTION_CAPT_TOP", "source": "MobiFlight HubHop A350 2020"}
+  },
+  "flap_detents": "standard",
+  "not_driven": ["engine_fuel_flow", "apu_pct_rpm"]
+}

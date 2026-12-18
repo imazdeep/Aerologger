@@ -158,6 +158,20 @@ Logs before 28 Oct 2026 had the two APU START lights swapped, as fenix_apu_start
 and fenix_apu_avail (= ON). The snapshot also reads the Fenix parking brake and APU state.
 gear_position_0..2 are now read as 0..1 extension (1 = down) instead of an enum.
 
+Changed 18 Dec 2026 - aircraft profiles (rule version 3.7). These columns are gone from new logs:
+ap1_indicator, ap2_indicator, athr_indicator, appr_indicator, autopilot_master, autothrottle_active,
+autopilot_approach_active, autopilot_approach_captured, autopilot_glideslope_active, flaps_handle_index_index,
+flap_lever_detent, spoilers_armed (now a cockpit column), bleed_air_apu, fenix_apu_master, fenix_apu_avail_light,
+fenix_apu_on_light, fenix_apu_bleed, fenix_eng_master_1..2, fenix_eng_fire_light_1..2, brake_parking_position,
+fenix_parking_brake, gpws_warning (GPWS WARNING = "GPWS installed" per the SDK - no longer read).
+In their place every log has the same cockpit columns, filled from the loaded aircraft's profile
+(profiles/*.json; blank = this aircraft doesn't provide it):
+ap1_engaged ap2_engaged athr_engaged fd_on loc_mode loc_captured appr_mode gs_captured apu_master apu_start
+apu_available apu_bleed eng_master_1..4 eng_fire_1..4 fire_test parking_brake flap_lever spoilers_armed
+autobrake_armed master_warning master_caution gpws_warning
+A profile can also mark standard SimVars its aircraft doesn't drive (A350: engine fuel flow, APU PCT RPM) - they
+are not read and stay blank. The parser reads older logs through each profile's legacy column names.
+
 Removed 18 Dec 2026 - number_of_engines (NUMBER OF ENGINES) is no longer read on every row: it
 never changes during a flight, so it is read once into the snapshot (aircraft.number_of_engines).
 Older logs still have the column; the processors use it when it's there, else the snapshot.

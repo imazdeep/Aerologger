@@ -1,6 +1,20 @@
 # Event rules
 
-**Rule version 3.6** — implemented by `scripts/parse_events.py` (`RULE_VERSION`). The parser reads the raw flight log (`flight_log_<start>.csv`) and its `flight_log_<start>.snapshot.json`, not the processed CSV, because the rules need values the processed CSV leaves out.
+**Rule version 3.7** — implemented by `scripts/parse_events.py` (`RULE_VERSION`). The parser reads the raw flight log (`flight_log_<start>.csv`) and its `flight_log_<start>.snapshot.json`, not the processed CSV, because the rules need values the processed CSV leaves out.
+
+## Rule version 3.7 — aircraft profiles; no GPWS WARNING
+
+The cockpit state comes from the loaded aircraft's **profile** (`profiles/*.json`, read by `scripts/aircraft_profiles.py`): Fenix A319/A320/A321, iniBuilds A350 (MSFS 2020), and generic for every other aircraft (standard SimVars). The variables per aircraft are in `docs/aircraft_variables.md`.
+
+| Item | Rule | Why |
+| --- | --- | --- |
+| Shared cockpit columns | Every log has the same cockpit columns, whatever the aircraft: `ap1_engaged`, `ap2_engaged`, `athr_engaged`, `fd_on`, `loc_mode`, `loc_captured`, `appr_mode`, `gs_captured`, `apu_master`, `apu_start`, `apu_available`, `apu_bleed`, `eng_master_1..4`, `eng_fire_1..4`, `fire_test`, `parking_brake`, `flap_lever`, `spoilers_armed`, `autobrake_armed`, `master_warning`, `master_caution`, `gpws_warning`. The profile says which variable fills each one; one the aircraft doesn't provide is **blank** (unknown), never 0. The parser has no per-aircraft code: the sources in the report say `column <- variable (profile, verified date / unverified)`. | The parser had a Fenix branch and a generic branch, and the A350's standard SimVars (0 or nonsense) were read as real. A tenth aircraft would have meant a tenth branch. |
+| Older logs | Read through the profile's `legacy` names (`ap1_indicator`, `fenix_parking_brake`, `flap_lever_detent`, `autopilot_master`, `brake_parking_position`...). A cockpit column the profile doesn't provide, and a standard SimVar it marks `not_driven`, is read as unknown even where an older log has a value. | The same flight gives the same events whether it was recorded before or after the profiles (tested on the three test flights: identical events, record IDs, processed telemetry and summary). |
+| Which profile | The one the logger recorded in the snapshot (`aircraft_profile`), else matched from the `aircraft.cfg` path and title, else generic. Report: `aircraft.profile`, `profile_name`, `profile_version`, `profile_chosen`. | |
+| `GPWS_WARNING` | Only from a profile's own GPWS warning variable (none known yet). The standard `GPWS WARNING` is no longer read: the SDK defines it as "GPWS installed", not a warning. | The A350 read 2 on a normal approach; on other aircraft it could switch on at power-up. |
+| `not_driven` SimVars | A profile can mark standard SimVars its aircraft doesn't drive (`engine_fuel_flow`, `apu_pct_rpm`): the logger doesn't read them, the processed telemetry leaves them blank, the parser treats them as unknown. The 3.6 checks stay for aircraft without a profile. | The A350's processed telemetry showed engine fuel flow 0 kg/h. |
+| Fire test | Where the profile has a fire-test variable (A350), engine fire lights are ignored while the test runs. | The test lights every fire light. |
+| Engine stop details | `fuel_control_signal` names the shared column (`eng_master_1`, was `fenix_eng_master_1`). | Same name on every aircraft. |
 
 ## Rule version 3.6 — after the three test flights (Nov-Dec 2026)
 

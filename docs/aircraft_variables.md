@@ -1,7 +1,8 @@
 # Cockpit-state variables per aircraft
 
-Where each piece of cockpit state comes from, per aircraft. The basis for aircraft profiles (one file per
-aircraft; the logger reads only that aircraft's variables into shared columns). Researched 18 Dec 2026 for
+Where each piece of cockpit state comes from, per aircraft. Implemented as aircraft profiles (rule version 3.7):
+`profiles/fenix_a320.json`, `profiles/inibuilds_a350.json`, `profiles/generic.json` - the logger reads only the
+loaded aircraft's variables into the shared cockpit columns. Researched 18 Dec 2026 for
 the aircraft flown: **Fenix A320, iniBuilds A350, generic / GA** (all MSFS 2020). More aircraft: research with
 `docs/aircraft_variables_research_prompt.md` and add them here in the same form.
 

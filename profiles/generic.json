@@ -1,0 +1,21 @@
+{
+  "id": "generic",
+  "name": "Generic (standard SimVars)",
+  "version": 1,
+  "match": {},
+  "notes": "Any aircraft without its own profile: default Asobo aircraft, GA. Standard SimVars from the MSFS 2020 SDK. GPWS WARNING is not used: the SDK defines it as 'GPWS installed', not a warning. AUTOTHROTTLE ACTIVE can't tell 'off' from 'armed'. BLEED AIR APU counts only while the APU runs (APU PCT RPM).",
+  "cockpit": {
+    "ap1_engaged": {"var": "AUTOPILOT MASTER", "legacy": ["autopilot_master"]},
+    "athr_engaged": {"var": "AUTOTHROTTLE ACTIVE", "off_is_disengaged": false, "legacy": ["autothrottle_active"]},
+    "fd_on": {"var": "AUTOPILOT FLIGHT DIRECTOR ACTIVE"},
+    "loc_captured": {"var": "AUTOPILOT APPROACH CAPTURED", "legacy": ["autopilot_approach_captured"]},
+    "appr_mode": {"var": "AUTOPILOT APPROACH ACTIVE", "legacy": ["autopilot_approach_active"]},
+    "gs_captured": {"var": "AUTOPILOT GLIDESLOPE ACTIVE", "legacy": ["autopilot_glideslope_active"]},
+    "apu_bleed": {"var": "BLEED AIR APU", "needs_apu": true, "legacy": ["bleed_air_apu"]},
+    "parking_brake": {"var": "BRAKE PARKING POSITION", "legacy": ["brake_parking_position"]},
+    "flap_lever": {"var": "FLAPS HANDLE INDEX", "unit": "number", "legacy": ["flaps_handle_index_index"]},
+    "spoilers_armed": {"var": "SPOILERS ARMED", "legacy": ["spoilers_armed"]}
+  },
+  "flap_detents": "standard",
+  "not_driven": []
+}

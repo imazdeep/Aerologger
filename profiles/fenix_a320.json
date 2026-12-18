@@ -1,0 +1,124 @@
+{
+  "id": "fenix_a320",
+  "name": "Fenix A319/A320/A321",
+  "version": 1,
+  "match": {
+    "aircraft_cfg": [
+      "fnx"
+    ],
+    "title": [
+      "fenix"
+    ]
+  },
+  "notes": "Fenix naming: L:S_ = switch position, L:I_ = indicator light. The Fenix doesn't drive the standard autopilot, parking brake, APU, spoiler-arm or flap-handle SimVars. Engine fuel flow reads ~20 % low in flight and ~256 kg/h per engine with the engine off (counted only while the engine runs).",
+  "cockpit": {
+    "ap1_engaged": {
+      "var": "L:I_FCU_AP1",
+      "verified": "2026-10-27",
+      "legacy": [
+        "ap1_indicator"
+      ]
+    },
+    "ap2_engaged": {
+      "var": "L:I_FCU_AP2",
+      "verified": "2026-10-27",
+      "legacy": [
+        "ap2_indicator"
+      ]
+    },
+    "athr_engaged": {
+      "var": "L:I_FCU_ATHR",
+      "verified": "2026-10-27",
+      "legacy": [
+        "athr_indicator"
+      ]
+    },
+    "appr_mode": {
+      "var": "L:I_FCU_APPR",
+      "verified": "2026-10-27",
+      "legacy": [
+        "appr_indicator"
+      ]
+    },
+    "loc_mode": {
+      "var": "L:I_FCU_LOC",
+      "source": "YourControls Fenix config (community)"
+    },
+    "apu_master": {
+      "var": "L:S_OH_ELEC_APU_MASTER",
+      "verified": "2026-10-27",
+      "legacy": [
+        "fenix_apu_master"
+      ]
+    },
+    "apu_start": {
+      "var": "L:I_OH_ELEC_APU_START_L",
+      "verified": "2026-10-28",
+      "legacy": [
+        "fenix_apu_on_light"
+      ]
+    },
+    "apu_available": {
+      "var": "L:I_OH_ELEC_APU_START_U",
+      "verified": "2026-10-28",
+      "legacy": [
+        "fenix_apu_avail_light",
+        "fenix_apu_start_on"
+      ]
+    },
+    "apu_bleed": {
+      "var": "L:S_OH_PNEUMATIC_APU_BLEED",
+      "verified": "2026-10-27",
+      "legacy": [
+        "fenix_apu_bleed"
+      ]
+    },
+    "eng_master_{n}": {
+      "var": "L:S_ENG_MASTER_{n}",
+      "engines": [
+        1,
+        2
+      ],
+      "verified": "2026-10-29",
+      "definitive": true,
+      "legacy": [
+        "fenix_eng_master_{n}"
+      ]
+    },
+    "eng_fire_{n}": {
+      "var": "L:I_ENG_FIRE_{n}",
+      "engines": [
+        1,
+        2
+      ],
+      "legacy": [
+        "fenix_eng_fire_light_{n}"
+      ],
+      "source": "Fenix naming pattern - not seen lit yet"
+    },
+    "parking_brake": {
+      "var": "L:S_MIP_PARKING_BRAKE",
+      "verified": "2026-10-27",
+      "legacy": [
+        "fenix_parking_brake"
+      ]
+    },
+    "flap_lever": {
+      "var": "L:S_FC_FLAPS",
+      "verified": "2026-10-27",
+      "legacy": [
+        "flap_lever_detent"
+      ]
+    }
+  },
+  "flap_detents": [
+    "FLAPS_0",
+    "FLAPS_1",
+    "FLAPS_2",
+    "FLAPS_3",
+    "FLAPS_FULL"
+  ],
+  "not_driven": [
+    "apu_pct_rpm"
+  ]
+}

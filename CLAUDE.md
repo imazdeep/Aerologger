@@ -52,6 +52,12 @@ Upload = PostgREST upsert on `flight_uuid`; failures leave `<key>_upload_pending
   no INITIAL_CLIMB when recording starts above it; logger accepts the SimBrief plan when started in
   the air within 50 nm of the direct route. The test flights run in tools/scenario_tests.py
   (Documents\Aerologger\<date>\<key>, or AEROLOGGER_TEST_FLIGHTS).
+- Rule 3.7: aircraft profiles (`profiles/*.json`, `scripts/aircraft_profiles.py`): fenix_a320,
+  inibuilds_a350, generic. Same cockpit columns in every log (blank = not provided), filled from the
+  profile; older logs read through each profile's `legacy` names (tested identical). The standard
+  GPWS WARNING is not read ("GPWS installed" per the SDK). A350 `L:INI_` names unverified until an
+  A350 flight. Only the user's aircraft (MSFS 2020: Fenix A320, iniBuilds A350, generic/GA) for now;
+  `docs/aircraft_variables_research_prompt.md` = prompt to research more.
 - Events viewer: one self-contained HTML file (`tools/events_viewer.html`), Esri map tiles.
 - Future idea: local FastAPI backend for a tablet on the LAN.
 

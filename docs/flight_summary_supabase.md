@@ -193,7 +193,7 @@
 | 89 | `recording_end_reason` | `text` | — | `stopped` | snapshot `session.end_reason`: `stopped`, `sim_closed`, `connection_lost`. |
 | 90 | `flight_completed` | `boolean` | — | `true` | A `FLIGHT_COMPLETED` event exists (parked, engines and beacon off). |
 | 91 | `data_complete` | `boolean` | — | `true` | Events report `export_complete` and the consistency checks below pass. |
-| 92 | `rule_version` | `text` | — | `3.6` | Events report `rule_version` — which detection rules produced the values. |
+| 92 | `rule_version` | `text` | — | `3.7` | Events report `rule_version` — which detection rules produced the values. |
 
 ## 13. Runways (planned and actual)
 

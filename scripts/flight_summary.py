@@ -128,11 +128,12 @@ class Flight:
         self.events, self.report = self._events(new_layout)
 
         engines = int((self.snapshot.get("aircraft") or {}).get("number_of_engines") or 2)
+        self.profile, _, _ = pe.profile_for_log(self.log_path, self.snapshot)
         # Values the event parser doesn't load, read in the same pass over the log.
         self.extra = {c: [] for c in ("tas_kt", "mach", "pressure_altitude_ft", "static_air_temp_c")}
-        self.samples, _ = pe.load_samples(self.log_path, engines, extra=self.extra)
+        self.samples, _ = pe.load_samples(self.log_path, engines, extra=self.extra, profile=self.profile)
         pe.assign_heights(self.samples, self.plan)
-        self.tl = pe.Timeline(self.samples, pe.engine_fuel_flow_reported(self.samples))
+        self.tl = pe.Timeline(self.samples, pe.engine_fuel_flow_reported(self.samples, self.profile))
         self.by_pc = {pe.iso_z(s.pc): s.i for s in self.samples if s.pc is not None}
 
     def _events(self, new_layout):
